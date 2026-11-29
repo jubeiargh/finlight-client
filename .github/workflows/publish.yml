@@ -43,9 +43,10 @@ jobs:
           registry-url: https://registry.npmjs.org
       - run: npm ci
       - run: npm run build
-      - run: npm publish --provenance --access public --tag ${{ needs.verify.outputs.npm-tag }}
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      # npm trusted publishing (OIDC) needs npm 11.5.1 or newer; Node 22 ships npm 10.
+      - run: npm install -g npm@^11.5.1
+      - name: Publish to npm (trusted publishing, no token)
+        run: npm publish --provenance --access public --tag ${{ needs.verify.outputs.npm-tag }}
 
   publish-jsr:
     needs: verify
