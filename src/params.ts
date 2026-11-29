@@ -300,7 +300,10 @@ export function checkCompanySearch(input: unknown): CompanySearchParams {
   const params = assertParamsObject(input, 'companies.search');
   checkKeys(params, { q: 'string', mic: 'string' }, 'companies.search');
   const q = params.q;
-  if (typeof q !== 'string' || q.length === 0) fail('q must be a non-empty string', 'q');
+  // The server trims q: empty or only whitespace is "neither q nor ids", a 400 that costs a credit.
+  if (typeof q !== 'string' || q.trim().length === 0) {
+    fail('q must be a non-empty string, not only whitespace', 'q');
+  }
   if (q.length > 200) fail('q must be at most 200 characters', 'q');
   const out: CompanySearchParams = { q };
   if (params.mic !== undefined) {

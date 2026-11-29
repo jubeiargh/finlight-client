@@ -194,6 +194,8 @@ describe('R-REQ-1 / R-REQ-3: requests', () => {
   test('companies shape rules are checked locally', async () => {
     const { client } = restClient(mock.baseUrl);
     await expect(client.companies.search({ q: '' })).rejects.toThrow(FinlightValidationError);
+    // The server trims q, so only whitespace is "neither q nor ids" too.
+    await expect(client.companies.search({ q: ' \t\n' })).rejects.toThrow(FinlightValidationError);
     await expect(client.companies.search({ q: 'x'.repeat(201) })).rejects.toThrow(FinlightValidationError);
     await expect(client.companies.search({ q: 'a', mic: 'x'.repeat(33) })).rejects.toThrow(
       FinlightValidationError,
