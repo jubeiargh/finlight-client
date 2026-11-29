@@ -1,6 +1,6 @@
 # Changelog
 
-## 4.0.0 (unreleased)
+## 4.0.0 (2026-11-29)
 
 **Breaking: 4.x speaks finlight API v3 only.** REST `/v3`, WebSocket `payloadVersion` 3 and v3 webhooks. Code written for 3.x does not compile against 4.x. To stay on API v2, pin `finlight-client@^3`; 3.x gets no further releases. See the migration section of the README and the full guide on [docs.finlight.me](https://docs.finlight.me).
 
