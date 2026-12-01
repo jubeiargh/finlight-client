@@ -90,7 +90,8 @@ const record = await client.companies.get(4821); // no SDK cache: every call cos
 console.log(cacheInfo(record)?.etag, many.skipped.length);
 
 // You keep the record; pass its ETag back. null means "not modified" (still 1 credit)
-const fresh = await client.companies.get(4821, { ifNoneMatch: '"80b88d6b…"' });
+const etag = cacheInfo(record)?.etag;
+const fresh = etag ? await client.companies.get(4821, { ifNoneMatch: etag }) : record;
 
 const sources = await client.sources.list();
 ```
