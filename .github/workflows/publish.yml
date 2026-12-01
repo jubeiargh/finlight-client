@@ -1,8 +1,10 @@
-name: Publish to npm
+name: Publish to npm (3.x, API v2)
 
+# Release branch release/3.x only. A 3.x release must never become "latest" on npm:
+# latest stays on the current major (4.x, API v3). It is published under the dist-tag v2-legacy.
 on:
   release:
-    types: [created]
+    types: [published]
 
 jobs:
   publish:
@@ -16,8 +18,14 @@ jobs:
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
+      - name: Tag equals package.json version and is a 3.x version
+        run: |
+          version=$(node -p "require('./package.json').version")
+          test "$version" = "${{ github.ref_name }}" || { echo "tag ${{ github.ref_name }} != package.json $version"; exit 1; }
+          case "$version" in 3.*) ;; *) echo "not a 3.x version: $version"; exit 1;; esac
       - run: npm ci
       - run: npm run build
-      - run: npm publish --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      # npm trusted publishing (OIDC) needs npm 11.5.1 or newer; Node 22 ships npm 10.
+      - run: npm install -g npm@^11.5.1
+      - name: Publish to npm (trusted publishing, no token), never as latest
+        run: npm publish --provenance --access public --tag v2-legacy
