@@ -1,5 +1,7 @@
 # finlight API Client
 
+> **3.x speaks finlight API v2.** The current major, 4.x, speaks API v3 only and replaces `FinlightApi` with `FinlightClient`. See the [current README](https://github.com/jubeiargh/finlight-client#readme) and the [migration guide](https://docs.finlight.me/migration/v2-to-v3/). To stay on API v2, pin `finlight-client@^3`.
+
 The **finlight API Client** is a modern TypeScript SDK for accessing the [finlight.me](https://finlight.me) platform. It provides robust and fully-typed REST and WebSocket interfaces to fetch market-relevant news articles enriched with sentiment, metadata, and company tagging.
 
 ## ✨ Features
@@ -18,7 +20,7 @@ The **finlight API Client** is a modern TypeScript SDK for accessing the [finlig
 ## 📦 Installation
 
 ```bash
-npm install finlight-client
+npm install finlight-client@^3
 ```
 
 ---
@@ -236,13 +238,13 @@ const api = new FinlightApi(
 import { FinlightApi, noopLogger } from 'finlight-client';
 
 // Silent mode
-const api = new FinlightApi({
+const silentApi = new FinlightApi({
   apiKey: 'key',
   logger: noopLogger,
 });
 
 // Console logging (default)
-const api = new FinlightApi({
+const debugApi = new FinlightApi({
   apiKey: 'key',
   logger: console,
   logLevel: 'debug',
