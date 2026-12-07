@@ -1,5 +1,32 @@
 # Changelog
 
+## 4.1.0 (unreleased)
+
+The stream takes the same filters as search. Only the renamed stream filters break; everything else is additive.
+
+### Breaking
+
+- `stream` and `rawStream`: `language` (one string) is now `languages` (a list, `['en']` by default on the server, several languages are delivered live), and `excludeEmptyContent` is now `hasContent`. Why a minor release: since the server update for this release, the v3 stream rejects the old names with `VALIDATION_FAILED` (no aliases), so code with the old names fails at runtime on any SDK version. The SDK now throws `FinlightValidationError` for them before the dial, naming the new key.
+
+### Added
+
+- `ArticleFilters`: the 19 article filters of `POST /v3/articles/search`, shared by `SearchParams` and `StreamParams`. `stream` gains `languages`, `hasContent`, `roles`, `minRelevance`, `sectors`, `companyCountries`, `exchanges`, `eventTypes`, `eventDirections` and `minImportance`. `RawFilters` is the raw subset (`query`, `sources`, `excludeSources`, `sourceTypes`, `excludeSourceTypes`, `languages`) used by `RawStreamParams`. `ARTICLE_FILTER_KEYS` and `RAW_FILTER_KEYS` list them in contract order; `SearchChannel` holds the search-only keys.
+- `StreamParams` and `RawStreamParams` take an optional `clientNonce`; without it the SDK still sets one per connection.
+- Stream items carry the frame metadata: `eventId`, `occurredAt`, `payloadVersion` and, on `article.updated`, `changedFields`. Each key is set only when the frame has it.
+- `DEDUPE_CACHE_SIZE` (10000): the most event ids one stream remembers for dedupe.
+- Local errors name the reason: `renamed to ...` for the v2 names, `not available on a stream` for `from`, `to`, `orderBy`, `order`, `limit` and `cursor`, `not available on raw` for an enrichment filter on `rawStream`.
+
+### Changed
+
+- The stream dedupes on `eventId` instead of event, article id and payload. The cache belongs to one stream, survives reconnects and renewals, and is never shared between streams. Two `article.updated` frames with the same data but different `eventId` are both delivered; a replayed initial push with a known `eventId` is dropped. A frame without `eventId` is delivered without dedupe.
+- `dedupeCacheSize` defaults to 10000 (was 1000) and is capped at `DEDUPE_CACHE_SIZE`. When full, the id inserted first is forgotten first.
+- `languages: []` and a `minRelevance` outside 0 to 1 throw `FinlightValidationError` on `stream` and `rawStream`, as they already did on search.
+- `errors[].issue` of a stream `VALIDATION_FAILED` is the issue text the server sends.
+
+### Contract
+
+- Built and tested against the finlight API v3 contract kit 3.1.0-rc.2 (vendored in `conformance/`, not published).
+
 ## 4.0.0 (2026-11-29)
 
 **Breaking: 4.x speaks finlight API v3 only.** REST `/v3`, WebSocket `payloadVersion` 3 and v3 webhooks. Code written for 3.x does not compile against 4.x. To stay on API v2, pin `finlight-client@^3`; 3.x gets no further releases. See the migration section of the README and the full guide on [docs.finlight.me](https://docs.finlight.me).
