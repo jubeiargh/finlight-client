@@ -127,7 +127,9 @@ describe('R-SCOPE-1: v3 only', () => {
             .slice(ROOT.length + 1)
             .split(sep)
             .join('/');
-          const src = readFileSync(full, 'utf8');
+          let src = readFileSync(full, 'utf8');
+          // params.ts names the v2 switches once, only to reject them with the contract's issue text.
+          if (rel === 'src/params.ts') src = src.replace(/const V2_SWITCHES[^;]*;/, '');
           for (const p of patterns) if (p.test(src) && !allowed.has(rel)) hits.push(`${rel}: ${p}`);
         }
       }

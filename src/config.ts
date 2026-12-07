@@ -244,6 +244,13 @@ export function resolveConfig(input: unknown): { apiKey: string; config: Resolve
   if (!Number.isInteger(maxPages))
     throw new FinlightValidationError('maxPages must be an integer', 'maxPages');
 
+  const log = createLogger(input.logger as Logger | undefined);
+  let dedupeCacheSize = Math.floor(num(input, 'dedupeCacheSize', DEFAULTS.dedupeCacheSize, 0));
+  if (dedupeCacheSize > DEDUPE_CACHE_SIZE) {
+    log.warn(`dedupeCacheSize ${dedupeCacheSize} is above the maximum; using ${DEDUPE_CACHE_SIZE}`);
+    dedupeCacheSize = DEDUPE_CACHE_SIZE;
+  }
+
   const config: ResolvedConfig = {
     baseUrl:
       input.baseUrl === undefined
@@ -268,15 +275,12 @@ export function resolveConfig(input: unknown): { apiKey: string; config: Resolve
     quotaReconnect: bool(input, 'quotaReconnect', DEFAULTS.quotaReconnect),
     quotaReconnectIntervalMs: num(input, 'quotaReconnectIntervalMs', DEFAULTS.quotaReconnectIntervalMs, 1),
     searchFailedThreshold: Math.floor(num(input, 'searchFailedThreshold', DEFAULTS.searchFailedThreshold, 1)),
-    dedupeCacheSize: Math.min(
-      DEDUPE_CACHE_SIZE,
-      Math.floor(num(input, 'dedupeCacheSize', DEFAULTS.dedupeCacheSize, 0)),
-    ),
+    dedupeCacheSize,
     maxMessageBytes: Math.max(MIN_MESSAGE_BYTES, num(input, 'maxMessageBytes', DEFAULTS.maxMessageBytes, 1)),
     connectTimeoutMs: num(input, 'connectTimeoutMs', DEFAULTS.connectTimeoutMs, 1),
     fetch: fetchImpl as typeof fetch,
     wsAgent: input.wsAgent as Agent | undefined,
-    log: createLogger(input.logger as Logger | undefined),
+    log,
     clock: (input.clock as Clock | undefined) ?? systemClock,
     userAgent: `finlight-client-typescript/${VERSION}`,
     clientVersion: VERSION,

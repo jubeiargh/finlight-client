@@ -211,15 +211,33 @@ const RAW_STREAM_KEYS: Record<keyof RawStreamParams, Kind> = {
   clientNonce: 'string',
 };
 
-/** v2 names the server rejects (no aliases): the local error names the v3 key. */
+/*
+ * Local key errors use the issue texts of contract.md 3.2 (streams) and 2.1 (search) word for word.
+ * The error message is `<method> parameter "<key>": <issue>`.
+ */
+
+/** v2 names the server rejects (no aliases). */
 const RENAMED: Record<string, string> = {
-  language: 'languages',
-  excludeEmptyContent: 'hasContent',
-  source: 'sources',
+  language: 'renamed to languages',
+  excludeEmptyContent: 'renamed to hasContent',
+  source: 'renamed to sources',
 };
+
+/** v2 switches: on search and the enriched stream they point to `include`; on raw they are unknown. */
+const V2_SWITCHES: ReadonlySet<string> = new Set([
+  'includeContent',
+  'includeEntities',
+  'includeEvents',
+  'extended',
+]);
 
 /** Search keys that do not exist on a stream. */
 const SEARCH_ONLY: ReadonlySet<string> = new Set(['from', 'to', 'orderBy', 'order', 'limit', 'cursor']);
+
+const ISSUE_USE_INCLUDE = 'use include with payloadVersion 3';
+const ISSUE_NOT_ON_STREAM = 'not available on a stream';
+const ISSUE_NOT_ON_RAW = 'not available on raw: raw is delivered before tagging';
+const ISSUE_UNKNOWN = 'unknown field';
 
 function fail(message: string, param: string | null = null): never {
   throw new FinlightValidationError(message, param);
@@ -231,21 +249,22 @@ export function assertParamsObject(params: unknown, what: string): Record<string
   return params as Record<string, unknown>;
 }
 
-function unknownKeyMessage(key: string, what: string): string {
-  if (Object.prototype.hasOwnProperty.call(RENAMED, key)) {
-    return `${what} parameter "${key}" was renamed to ${RENAMED[key]}`;
-  }
-  if (what !== 'search' && SEARCH_ONLY.has(key)) return `"${key}" is not available on a stream`;
-  if (what === 'rawStream' && (ARTICLE_FILTER_KEYS as readonly string[]).includes(key)) {
-    return `"${key}" is not available on raw: raw is delivered before tagging`;
-  }
-  if (what !== 'search' && key === 'payloadVersion') return 'payloadVersion is set by the SDK; leave it out';
-  return `unknown ${what} parameter "${key}"; the server rejects it. See https://docs.finlight.me for the v3 parameters.`;
+function keyIssue(key: string, what: 'search' | 'stream' | 'rawStream'): string {
+  if (Object.prototype.hasOwnProperty.call(RENAMED, key)) return RENAMED[key];
+  if (what === 'search') return V2_SWITCHES.has(key) ? ISSUE_USE_INCLUDE : ISSUE_UNKNOWN;
+  if (SEARCH_ONLY.has(key)) return ISSUE_NOT_ON_STREAM;
+  // Not a server issue: payloadVersion is a valid subscribe key, but the SDK sets it.
+  if (key === 'payloadVersion') return 'set by the SDK; leave it out';
+  if (what === 'stream') return V2_SWITCHES.has(key) ? ISSUE_USE_INCLUDE : ISSUE_UNKNOWN;
+  return (ARTICLE_FILTER_KEYS as readonly string[]).includes(key) ? ISSUE_NOT_ON_RAW : ISSUE_UNKNOWN;
 }
 
 function checkKeys(params: Record<string, unknown>, allowed: Record<string, Kind>, what: string): void {
   for (const key of Object.keys(params)) {
-    if (!Object.prototype.hasOwnProperty.call(allowed, key)) fail(unknownKeyMessage(key, what), key);
+    if (Object.prototype.hasOwnProperty.call(allowed, key)) continue;
+    const issue =
+      what === 'search' || what === 'stream' || what === 'rawStream' ? keyIssue(key, what) : ISSUE_UNKNOWN;
+    fail(`${what} parameter "${key}": ${issue}`, key);
   }
 }
 
@@ -343,7 +362,10 @@ export function buildSearchBody(input: unknown): Record<string, unknown> {
 export function buildSubscribe(input: unknown, raw: boolean): Record<string, unknown> {
   const params = assertParamsObject(input, raw ? 'rawStream' : 'stream');
   if (raw && Object.prototype.hasOwnProperty.call(params, 'include')) {
-    fail('rawStream has no include: raw delivers the article skeleton only', 'include');
+    // contract.md 3.2: "raw delivers the skeleton only: <values>". Locally `[]` fails too: send no include.
+    const values = Array.isArray(params.include) ? params.include.filter((v) => typeof v === 'string') : [];
+    const suffix = values.length > 0 ? `: ${values.join(', ')}` : '';
+    fail(`rawStream parameter "include": raw delivers the skeleton only${suffix}`, 'include');
   }
   const fields = build(params, raw ? RAW_STREAM_KEYS : STREAM_KEYS, raw ? 'rawStream' : 'stream');
   checkLanguages(fields);

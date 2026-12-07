@@ -6,7 +6,9 @@ The stream takes the same filters as search. Only the renamed stream filters bre
 
 ### Breaking
 
-- `stream` and `rawStream`: `language` (one string) is now `languages` (a list, `['en']` by default on the server, several languages are delivered live), and `excludeEmptyContent` is now `hasContent`. Why a minor release: since the server update for this release, the v3 stream rejects the old names with `VALIDATION_FAILED` (no aliases), so code with the old names fails at runtime on any SDK version. The SDK now throws `FinlightValidationError` for them before the dial, naming the new key.
+- `stream` and `rawStream`: `language` (one string) is now `languages` (a list, `['en']` by default on the server, several languages are delivered live).
+- `stream` only: `excludeEmptyContent` is now `hasContent`. `rawStream` never had `excludeEmptyContent` and takes no `hasContent` (raw is delivered before tagging).
+- Why a minor release: since the server update for this release, the v3 stream rejects the old names with `VALIDATION_FAILED` (no aliases), so code with the old names fails at runtime on any SDK version. The SDK now throws `FinlightValidationError` for them before the dial, with the issue `renamed to languages` or `renamed to hasContent`.
 
 ### Added
 
@@ -14,12 +16,12 @@ The stream takes the same filters as search. Only the renamed stream filters bre
 - `StreamParams` and `RawStreamParams` take an optional `clientNonce`; without it the SDK still sets one per connection.
 - Stream items carry the frame metadata: `eventId`, `occurredAt`, `payloadVersion` and, on `article.updated`, `changedFields`. Each key is set only when the frame has it.
 - `DEDUPE_CACHE_SIZE` (10000): the most event ids one stream remembers for dedupe.
-- Local errors name the reason: `renamed to ...` for the v2 names, `not available on a stream` for `from`, `to`, `orderBy`, `order`, `limit` and `cursor`, `not available on raw` for an enrichment filter on `rawStream`.
+- Local key errors read `<method> parameter "<key>": <issue>` with the issue texts of the server: `renamed to languages`, `renamed to hasContent`, `renamed to sources`; `use include with payloadVersion 3` for `includeContent`, `includeEntities`, `includeEvents` and `extended` (search and `stream`; on `rawStream` they are `unknown field`); `not available on a stream` for `from`, `to`, `orderBy`, `order`, `limit` and `cursor`; `not available on raw: raw is delivered before tagging` for a filter outside the raw subset; `unknown field` for any other key.
 
 ### Changed
 
 - The stream dedupes on `eventId` instead of event, article id and payload. The cache belongs to one stream, survives reconnects and renewals, and is never shared between streams. Two `article.updated` frames with the same data but different `eventId` are both delivered; a replayed initial push with a known `eventId` is dropped. A frame without `eventId` is delivered without dedupe.
-- `dedupeCacheSize` defaults to 10000 (was 1000) and is capped at `DEDUPE_CACHE_SIZE`. When full, the id inserted first is forgotten first.
+- `dedupeCacheSize` defaults to 10000 (was 1000) and is capped at `DEDUPE_CACHE_SIZE`; a larger value logs a warning. `0` turns dedupe off. When full, the id inserted first is forgotten first.
 - `languages: []` and a `minRelevance` outside 0 to 1 throw `FinlightValidationError` on `stream` and `rawStream`, as they already did on search.
 - `errors[].issue` of a stream `VALIDATION_FAILED` is the issue text the server sends.
 

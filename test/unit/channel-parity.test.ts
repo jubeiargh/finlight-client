@@ -114,16 +114,36 @@ describe('one filter set for every channel', () => {
     expect(frame.clientNonce).toBe('mine');
   });
 
+  // The issue part is word for word the issue table of contract.md 3.2 (streams) and 2.1 (search).
+  const RAW_ISSUE = 'not available on raw: raw is delivered before tagging';
   test.each([
-    ['stream', 'language', 'en', /languages/],
-    ['stream', 'excludeEmptyContent', true, /hasContent/],
-    ['stream', 'source', 'a.example.com', /sources/],
-    ['stream', 'limit', 10, /not available on a stream/],
-    ['stream', 'from', '2026-01-01T00:00:00.000Z', /not available on a stream/],
-    ['stream', 'payloadVersion', 3, /payloadVersion/],
-    ['rawStream', 'language', 'en', /languages/],
-    ['search', 'excludeEmptyContent', true, /hasContent/],
-  ] as const)('%s rejects %s locally with a hint', async (method, key, value, hint) => {
+    ['stream', 'language', 'en', 'renamed to languages'],
+    ['stream', 'excludeEmptyContent', true, 'renamed to hasContent'],
+    ['stream', 'source', 'a.example.com', 'renamed to sources'],
+    ...(['from', 'to', 'orderBy', 'order', 'limit', 'cursor'] as const).map(
+      (k) => ['stream', k, 'x', 'not available on a stream'] as const,
+    ),
+    ...(['includeContent', 'includeEntities', 'includeEvents', 'extended'] as const).map(
+      (k) => ['stream', k, true, 'use include with payloadVersion 3'] as const,
+    ),
+    ['stream', 'somethingElse', 1, 'unknown field'],
+    ['stream', 'payloadVersion', 3, 'set by the SDK'],
+    ['rawStream', 'language', 'en', 'renamed to languages'],
+    ['rawStream', 'excludeEmptyContent', true, 'renamed to hasContent'],
+    ['rawStream', 'limit', 10, 'not available on a stream'],
+    ['rawStream', 'roles', ['subject'], RAW_ISSUE],
+    ['rawStream', 'hasContent', true, RAW_ISSUE],
+    ['rawStream', 'includeContent', true, 'unknown field'],
+    ['rawStream', 'extended', true, 'unknown field'],
+    ['rawStream', 'somethingElse', 1, 'unknown field'],
+    ['rawStream', 'include', ['content', 'events'], 'raw delivers the skeleton only: content, events'],
+    ['search', 'language', 'en', 'renamed to languages'],
+    ['search', 'excludeEmptyContent', true, 'renamed to hasContent'],
+    ['search', 'source', 'a.example.com', 'renamed to sources'],
+    ['search', 'includeEvents', true, 'use include with payloadVersion 3'],
+    ['search', 'payloadVersion', 3, 'unknown field'],
+    ['search', 'eventType', ['earnings'], 'unknown field'],
+  ] as const)('%s rejects %s locally: "%s"', async (method, key, value, issue) => {
     const client = new FinlightClient({ apiKey: KIT_API_KEY, wssUrl: ws.url, baseUrl: 'http://127.0.0.1:9' });
     const call = (): unknown =>
       method === 'search'
@@ -137,7 +157,14 @@ describe('one filter set for every channel', () => {
     }
     expect(error).toBeInstanceOf(FinlightValidationError);
     expect((error as FinlightValidationError).param).toBe(key);
-    expect((error as Error).message).toMatch(hint);
+    if (issue === 'set by the SDK') {
+      // Not a server issue: the SDK sets payloadVersion itself.
+      expect((error as Error).message).toBe(
+        'stream parameter "payloadVersion": set by the SDK; leave it out',
+      );
+    } else {
+      expect((error as Error).message).toBe(`${method} parameter "${key}": ${issue}`);
+    }
     expect(ws.dialCount).toBe(0);
   });
 
@@ -201,7 +228,11 @@ describe('Review Focus 4: raw takes no enrichment filter and no include', () => 
     }
     expect(error).toBeInstanceOf(FinlightValidationError);
     expect((error as FinlightValidationError).param).toBe(key);
-    expect((error as Error).message).toMatch(key === 'include' ? /include/ : /not available on raw/);
+    expect((error as Error).message).toMatch(
+      key === 'include'
+        ? /raw delivers the skeleton only/
+        : /not available on raw: raw is delivered before tagging$/,
+    );
     expect(ws.dialCount).toBe(0);
   });
 });
@@ -387,6 +418,17 @@ describe('Review Focus 3: the dedupe cache is bounded', () => {
       DEDUPE_CACHE_SIZE,
     );
     expect(resolveConfig({ apiKey: KIT_API_KEY, dedupeCacheSize: 500 }).config.dedupeCacheSize).toBe(500);
+  });
+
+  test('capping a larger dedupeCacheSize logs one warning; a value within the limit logs none', () => {
+    const warnings: string[] = [];
+    const logger = { warn: (m: string) => warnings.push(m) };
+    resolveConfig({ apiKey: KIT_API_KEY, dedupeCacheSize: 50_000, logger });
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatch(/dedupeCacheSize 50000.*10000/);
+    resolveConfig({ apiKey: KIT_API_KEY, dedupeCacheSize: 10_000, logger });
+    resolveConfig({ apiKey: KIT_API_KEY, dedupeCacheSize: 0, logger });
+    expect(warnings).toHaveLength(1);
   });
 });
 
