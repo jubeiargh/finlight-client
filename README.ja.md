@@ -47,7 +47,7 @@ const page = await client.articles.search({
 for (const article of page.articles) console.log(article.publishedAt, article.title);
 ```
 
-SDK は指定されたパラメータだけを送信し、既定値を追加しません。`limit`（20）、`languages`（`['en']`）、期間はサーバーが決めます。SDK が知らないパラメータ名は、リクエストの前に `FinlightValidationError` になります。サーバーはそれを黙って無視し、しかも呼び出しとして数えるためです。
+SDK は指定されたパラメータだけを送信し、既定値を追加しません。`limit`（20）、`languages`（`['en']`）、期間はサーバーが決めます。SDK が知らないパラメータ名は、リクエストの前に `FinlightValidationError` になります。サーバーはそれを 400 で拒否し、しかも呼び出しとして数えるためです。
 
 ## 記事の検索
 
@@ -136,7 +136,13 @@ const published: Date | null = toDate(article.publishedAt); // strict RFC 3339, 
 
 ```ts
 const stream = client.stream(
-  { query: 'ticker:NVDA', language: 'en', includeUpdates: true, include: ['companies', 'events'] },
+  {
+    query: 'ticker:NVDA',
+    languages: ['en'],
+    minImportance: 'high', // every filter of articles.search works on the stream
+    includeUpdates: true,
+    include: ['companies', 'events'],
+  },
   {
     onAdmitted: (a) => console.log('admitted', a.leaseId),
     onReconnect: (r) => console.log('reconnected', r.reason, 'last seen', r.lastSeenAt),
@@ -145,12 +151,14 @@ const stream = client.stream(
 );
 
 for await (const item of stream) {
-  if (item.kind === 'created' || item.kind === 'updated') console.log(item.kind, item.data?.title);
+  if (item.kind === 'created' || item.kind === 'updated') {
+    console.log(item.kind, item.eventId, item.occurredAt, item.changedFields, item.data?.title);
+  }
   // item.kind === 'other': an event this SDK version does not know yet; rawJson(item) has the frame
 }
 
 // Raw: the article skeleton before enrichment; no include
-for await (const item of client.rawStream({ query: 'source:www.reuters.com' })) {
+for await (const item of client.rawStream({ query: 'source:www.reuters.com', languages: ['en'] })) {
   console.log(item.data?.firstSeenAt, item.data?.title);
 }
 ```
@@ -166,7 +174,9 @@ for await (const item of client.rawStream({ query: 'source:www.reuters.com' })) 
 - ループを抜ける、`stream.close()` を呼ぶ、または abort シグナルで、ソケットが閉じられすべてのタイマーが止まります。
 - キーの拒否、WebSocket を含まないプラン、無効な購読、理由が `connection_limit` のプリエンプション（`PreemptedError`）では、ストリームはエラーで終わります。その他の問題は `onError` に渡され、ストリームは動き続けます。
 - **WebSocket クォータの枯渇。** 期間のクォータを使い切ると（接続の拒否、または理由が `quota_exceeded` のプリエンプション）、ストリームは終わらず、クォータが再び許すまで 1 時間ごとに再試行します。各試行は警告としてログに記録され、`onQuotaWait` に通知されます。`quotaReconnect: false` にするとエラーでストリームを終えます。間隔は `quotaReconnectIntervalMs` で変更できます。REST の呼び出しは待ちません。月間の 429 はすぐに失敗します。
-- `rawStream` には `include` もエンリッチ用のフィルタもありません。`sourceTypes` と `excludeSourceTypes` は使えます。
+- `rawStream` が受け付けるのは raw 用のフィルタだけです：`query`、`sources`、`excludeSources`、`sourceTypes`、`excludeSourceTypes`、`languages`、それに `includeUpdates` と `clientNonce`。エンリッチ用のフィルタや `include` を指定すると、接続前に `FinlightValidationError` になります。
+- **フィルタ。** `stream` は `articles.search` のすべてのフィルタ（共通の型 `ArticleFilters`）に加えて `include`、`includeUpdates`、`clientNonce` を受け付けます。4.1 からストリームのフィルタは `languages`（リスト）と `hasContent` です。古い名前 `language` と `excludeEmptyContent` は `FinlightValidationError` になり、サーバーも拒否します。
+- **重複。** 記事のアイテムには `eventId`、`occurredAt`、`payloadVersion`、更新の場合は `changedFields` が付きます。ストリームは同じ `eventId` を自分で破棄し、再接続や接続の更新をまたいでも同様です。記憶するのはストリームごとに最大 10,000 件（`DEDUPE_CACHE_SIZE`）で、古いものから消えます。2 つのストリームがこの記憶を共有することはないため、同じイベントが両方に届くことがあります。
 
 ## Webhook
 
@@ -282,7 +292,7 @@ await client.articles.search({ query: 'ticker:TSLA' }, { signal: controller.sign
 | `longBackoffMs` | `60000` | 「接続数超過」と 429 による接続拒否の後の待ち時間。 |
 | `quotaReconnect` / `quotaReconnectIntervalMs` | `true` / `3600000` | ストリームのみ：WebSocket クォータを使い切ると 1 時間ごとに再試行（`false` ならエラーでストリームを終了）。REST は新しいクォータを待ちません。 |
 | `searchFailedThreshold` | `5` | `SEARCH_FAILED` がこの回数連続すると `onError` にエラーを渡します。 |
-| `dedupeCacheSize` | `1000` | ストリームごとの重複フィルタの件数。 |
+| `dedupeCacheSize` | `10000` | ストリームごとに重複フィルタが記憶する eventId の件数。上限でもあります（`DEDUPE_CACHE_SIZE`）。これより大きい値は上限に切り詰められます。 |
 | `maxMessageBytes` | `33554432` (32 MiB, min. 16 MiB) | 受信するストリームメッセージの最大サイズ。 |
 | `connectTimeoutMs` | `30000` | WebSocket ハンドシェイクのタイムアウト。 |
 | `fetch` / `wsAgent` | - | 独自の `fetch`（REST）と HTTP エージェント（WebSocket）。例えばプロキシ用です。その場合はそれら自身のタイムアウトが適用されます。独自に再試行しないようにしてください。 |
@@ -326,6 +336,7 @@ SDK は既定では何も出力しません。`NODE_DEBUG=finlight` でデバッ
 | `page`, `pageSize` | `limit`, `cursor` (`searchAll` pages for you) |
 | `order: 'ASC' / 'DESC'` | `order: 'asc' / 'desc'` |
 | `language: 'en'` | `languages: ['en']` |
+| `excludeEmptyContent: true` | `hasContent: true` |
 | `isUpdate` | `article.updated` (`item.kind === 'updated'`) |
 | Webhook の本文 = 記事 | `event.data` + `event.eventId` |
 

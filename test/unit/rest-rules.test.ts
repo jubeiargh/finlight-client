@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { inspect } from 'node:util';
 import { FinlightClient } from '../../src/client';
 import { DEFAULTS } from '../../src/config';
@@ -80,18 +80,18 @@ describe('R-SCOPE-1: v3 only', () => {
           sources: ['a'],
           excludeSources: ['b'],
           optInSources: ['c'],
-          language: 'en',
+          languages: ['en'],
           tickers: ['T'],
           countries: ['US'],
           categories: ['x'],
-          excludeEmptyContent: true,
+          hasContent: true,
           includeUpdates: true,
           include: ['content'],
         },
         false,
       ),
       buildSubscribe(
-        { query: 'q', sources: ['a'], excludeSources: ['b'], language: 'en', includeUpdates: true },
+        { query: 'q', sources: ['a'], excludeSources: ['b'], languages: ['en'], includeUpdates: true },
         true,
       ),
     ];
@@ -123,7 +123,10 @@ describe('R-SCOPE-1: v3 only', () => {
         const full = join(dir, name);
         if (statSync(full).isDirectory()) walk(full);
         else if (name.endsWith('.ts')) {
-          const rel = full.slice(ROOT.length + 1);
+          const rel = full
+            .slice(ROOT.length + 1)
+            .split(sep)
+            .join('/');
           const src = readFileSync(full, 'utf8');
           for (const p of patterns) if (p.test(src) && !allowed.has(rel)) hits.push(`${rel}: ${p}`);
         }
@@ -250,7 +253,7 @@ describe('R-REQ-1 / R-REQ-3: requests', () => {
       { env: { ...process.env, LC_ALL: locale, LANG: locale, TZ: 'Europe/Istanbul' }, encoding: 'utf8' },
     );
     expect(out).toBe(
-      '{"from":"2026-01-02T00:00:00.000Z","minRelevance":0.5,"eventTypes":["ipo_listing"],"limit":50} ' +
+      '{"minRelevance":0.5,"eventTypes":["ipo_listing"],"from":"2026-01-02T00:00:00.000Z","limit":50} ' +
         'q=%C4%B0STANBUL%20%C4%B1%C5%9F%C4%B1k%200.5&ids=1%2C2',
     );
   });
@@ -353,8 +356,7 @@ describe('R-MODELS-1 / R-MODELS-2: tolerant reader', () => {
   });
 
   test('values are delivered as sent and parsed strictly on demand', () => {
-    const legacy = loadFixture('fixtures/decode/legacy-values.json').wire;
-    expect(toDate(legacy.publishedAt)?.getTime()).toBe(0);
+    expect(toDate('1970-01-01T00:00:00.000Z')?.getTime()).toBe(0);
     expect(toDate('2026-11-23T21:04:05.123+02:00')?.toISOString()).toBe('2026-11-23T19:04:05.123Z');
     for (const bad of [
       'now',

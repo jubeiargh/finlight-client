@@ -47,7 +47,7 @@ const page = await client.articles.search({
 for (const article of page.articles) console.log(article.publishedAt, article.title);
 ```
 
-SDK 只发送你设置的参数，不添加任何默认值：`limit`（20）、`languages`（`['en']`）和时间范围由服务器决定。SDK 不认识的参数名会在发出请求之前抛出 `FinlightValidationError`，因为服务器会静默忽略它，但仍然计入调用次数。
+SDK 只发送你设置的参数，不添加任何默认值：`limit`（20）、`languages`（`['en']`）和时间范围由服务器决定。SDK 不认识的参数名会在发出请求之前抛出 `FinlightValidationError`，因为服务器会以 400 拒绝它，并且仍然计入调用次数。
 
 ## 搜索文章
 
@@ -136,7 +136,13 @@ const published: Date | null = toDate(article.publishedAt); // strict RFC 3339, 
 
 ```ts
 const stream = client.stream(
-  { query: 'ticker:NVDA', language: 'en', includeUpdates: true, include: ['companies', 'events'] },
+  {
+    query: 'ticker:NVDA',
+    languages: ['en'],
+    minImportance: 'high', // every filter of articles.search works on the stream
+    includeUpdates: true,
+    include: ['companies', 'events'],
+  },
   {
     onAdmitted: (a) => console.log('admitted', a.leaseId),
     onReconnect: (r) => console.log('reconnected', r.reason, 'last seen', r.lastSeenAt),
@@ -145,12 +151,14 @@ const stream = client.stream(
 );
 
 for await (const item of stream) {
-  if (item.kind === 'created' || item.kind === 'updated') console.log(item.kind, item.data?.title);
+  if (item.kind === 'created' || item.kind === 'updated') {
+    console.log(item.kind, item.eventId, item.occurredAt, item.changedFields, item.data?.title);
+  }
   // item.kind === 'other': an event this SDK version does not know yet; rawJson(item) has the frame
 }
 
 // Raw: the article skeleton before enrichment; no include
-for await (const item of client.rawStream({ query: 'source:www.reuters.com' })) {
+for await (const item of client.rawStream({ query: 'source:www.reuters.com', languages: ['en'] })) {
   console.log(item.data?.firstSeenAt, item.data?.title);
 }
 ```
@@ -166,7 +174,9 @@ for await (const item of client.rawStream({ query: 'source:www.reuters.com' })) 
 - 退出循环、调用 `stream.close()` 或触发 abort 信号都会关闭 socket 并停止所有计时器。
 - 以下情况会以错误结束流：密钥被拒绝、套餐不含 WebSocket、订阅无效以及原因为 `connection_limit` 的抢占（`PreemptedError`）。其他问题会交给 `onError`，流继续运行。
 - **WebSocket 配额用尽。** 当本期配额用尽（连接被拒绝或原因为 `quota_exceeded` 的抢占）时，流不会结束，而是每小时重试一次，直到配额再次允许。每次尝试都会记录警告并报告给 `onQuotaWait`。设置 `quotaReconnect: false` 则改为以错误结束流；`quotaReconnectIntervalMs` 可修改间隔。REST 调用从不等待：月度 429 会立即失败。
-- `rawStream` 不支持 `include`，也不支持增强相关的过滤条件。但支持 `sourceTypes` 和 `excludeSourceTypes`。
+- `rawStream` 只接受 raw 过滤条件：`query`、`sources`、`excludeSources`、`sourceTypes`、`excludeSourceTypes`、`languages`，以及 `includeUpdates` 和 `clientNonce`。设置增强过滤条件或 `include` 会在连接前抛出 `FinlightValidationError`。
+- **过滤条件。** `stream` 接受 `articles.search` 的全部过滤条件（共用类型 `ArticleFilters`），外加 `include`、`includeUpdates` 和 `clientNonce`。从 4.1 起，流的过滤条件是 `languages`（列表）和 `hasContent`；旧名称 `language` 和 `excludeEmptyContent` 会抛出 `FinlightValidationError`，服务器也会拒绝它们。
+- **重复。** 文章条目带有 `eventId`、`occurredAt`、`payloadVersion`，更新时还有 `changedFields`。流会自行丢弃重复的 `eventId`，在重新连接和连接续期之后也是如此。每个流最多记住 10,000 个（`DEDUPE_CACHE_SIZE`），最早的先被移除。两个流从不共享这份记录，因此同一事件可能同时到达两个流。
 
 ## Webhook
 
@@ -282,7 +292,7 @@ await client.articles.search({ query: 'ticker:TSLA' }, { signal: controller.sign
 | `longBackoffMs` | `60000` | "连接过多"和 429 连接被拒后的等待时间。 |
 | `quotaReconnect` / `quotaReconnectIntervalMs` | `true` / `3600000` | 仅适用于流：WebSocket 配额用尽时每小时重试（`false` 则以错误结束流）。REST 从不等待新配额。 |
 | `searchFailedThreshold` | `5` | 连续出现这么多次 `SEARCH_FAILED` 后，向 `onError` 报告错误。 |
-| `dedupeCacheSize` | `1000` | 每个流去重过滤器的条目数。 |
+| `dedupeCacheSize` | `10000` | 每个流的去重过滤器记住的 eventId 数量。也是上限（`DEDUPE_CACHE_SIZE`），更大的值会被截断为上限。 |
 | `maxMessageBytes` | `33554432` (32 MiB, min. 16 MiB) | 流入消息的最大大小。 |
 | `connectTimeoutMs` | `30000` | WebSocket 握手超时。 |
 | `fetch` / `wsAgent` | - | 自定义 `fetch`（REST）和 HTTP agent（WebSocket），例如用于代理。此时以它们自己的超时为准；请确保它们不会自行重试。 |
@@ -326,6 +336,7 @@ SDK 默认不输出日志。设置 `NODE_DEBUG=finlight` 可查看调试输出�
 | `page`, `pageSize` | `limit`, `cursor` (`searchAll` pages for you) |
 | `order: 'ASC' / 'DESC'` | `order: 'asc' / 'desc'` |
 | `language: 'en'` | `languages: ['en']` |
+| `excludeEmptyContent: true` | `hasContent: true` |
 | `isUpdate` | `article.updated` (`item.kind === 'updated'`) |
 | Webhook 请求体 = 文章 | `event.data` + `event.eventId` |
 

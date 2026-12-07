@@ -172,7 +172,8 @@ describe('D: decode', () => {
 
   test(caseName('D-07'), () => {
     const { fixture, article } = decodeCase('fixtures/decode/legacy-values.json');
-    expect(article.publishedAt).toBe('1970-01-01T00:00:00.000Z');
+    // 3.1.0-rc.1+: publishedAt is never epoch 0; with neither a publish time nor firstSeenAt it is null.
+    expect(article.publishedAt).toBeNull();
     // rc.2+: the server sends null for an empty summary.
     expect(article.summary).toBe(fixture.wire.summary);
     expect(article.summary).toBeNull();

@@ -15,7 +15,7 @@
   "req_ts": "TypeScript を使う場合のみ",
   "req_ws": "SDK と一緒にインストールされます",
   "h_quickstart": "クイックスタート",
-  "quickstartNote": "SDK は指定されたパラメータだけを送信し、既定値を追加しません。`limit`（20）、`languages`（`['en']`）、期間はサーバーが決めます。SDK が知らないパラメータ名は、リクエストの前に `FinlightValidationError` になります。サーバーはそれを黙って無視し、しかも呼び出しとして数えるためです。",
+  "quickstartNote": "SDK は指定されたパラメータだけを送信し、既定値を追加しません。`limit`（20）、`languages`（`['en']`）、期間はサーバーが決めます。SDK が知らないパラメータ名は、リクエストの前に `FinlightValidationError` になります。サーバーはそれを 400 で拒否し、しかも呼び出しとして数えるためです。",
   "h_search": "記事の検索",
   "searchIntro": "`articles.search` は 1 ページを返します。`articles.searchAll` はカーソルを自動でたどります。",
   "searchNotes": [
@@ -59,7 +59,9 @@
     "- ループを抜ける、`stream.close()` を呼ぶ、または abort シグナルで、ソケットが閉じられすべてのタイマーが止まります。",
     "- キーの拒否、WebSocket を含まないプラン、無効な購読、理由が `connection_limit` のプリエンプション（`PreemptedError`）では、ストリームはエラーで終わります。その他の問題は `onError` に渡され、ストリームは動き続けます。",
     "- **WebSocket クォータの枯渇。** 期間のクォータを使い切ると（接続の拒否、または理由が `quota_exceeded` のプリエンプション）、ストリームは終わらず、クォータが再び許すまで 1 時間ごとに再試行します。各試行は警告としてログに記録され、`onQuotaWait` に通知されます。`quotaReconnect: false` にするとエラーでストリームを終えます。間隔は `quotaReconnectIntervalMs` で変更できます。REST の呼び出しは待ちません。月間の 429 はすぐに失敗します。",
-    "- `rawStream` には `include` もエンリッチ用のフィルタもありません。`sourceTypes` と `excludeSourceTypes` は使えます。"
+    "- `rawStream` が受け付けるのは raw 用のフィルタだけです：`query`、`sources`、`excludeSources`、`sourceTypes`、`excludeSourceTypes`、`languages`、それに `includeUpdates` と `clientNonce`。エンリッチ用のフィルタや `include` を指定すると、接続前に `FinlightValidationError` になります。",
+    "- **フィルタ。** `stream` は `articles.search` のすべてのフィルタ（共通の型 `ArticleFilters`）に加えて `include`、`includeUpdates`、`clientNonce` を受け付けます。4.1 からストリームのフィルタは `languages`（リスト）と `hasContent` です。古い名前 `language` と `excludeEmptyContent` は `FinlightValidationError` になり、サーバーも拒否します。",
+    "- **重複。** 記事のアイテムには `eventId`、`occurredAt`、`payloadVersion`、更新の場合は `changedFields` が付きます。ストリームは同じ `eventId` を自分で破棄し、再接続や接続の更新をまたいでも同様です。記憶するのはストリームごとに最大 10,000 件（`DEDUPE_CACHE_SIZE`）で、古いものから消えます。2 つのストリームがこの記憶を共有することはないため、同じイベントが両方に届くことがあります。"
   ],
   "h_webhooks": "Webhook",
   "webhooksIntro": "`Webhooks.constructEvent(rawBody, headers, secret)` は署名とタイムスタンプ（既定の許容差 300 秒）を確認してから本文を読みます。`WebhookEvent` を返します。署名は正しいが古い形式の本文の場合は `WrongPayloadVersion` の結果を返します。",
@@ -138,7 +140,7 @@
   "cfg_reconnect": "ストリーム再接続のバックオフ：最初と最長の待ち時間。",
   "cfg_longBackoff": "「接続数超過」と 429 による接続拒否の後の待ち時間。",
   "cfg_searchFailedThreshold": "`SEARCH_FAILED` がこの回数連続すると `onError` にエラーを渡します。",
-  "cfg_dedupe": "ストリームごとの重複フィルタの件数。",
+  "cfg_dedupe": "ストリームごとに重複フィルタが記憶する eventId の件数。上限でもあります（`DEDUPE_CACHE_SIZE`）。これより大きい値は上限に切り詰められます。",
   "cfg_maxMessageBytes": "受信するストリームメッセージの最大サイズ。",
   "cfg_connectTimeout": "WebSocket ハンドシェイクのタイムアウト。",
   "developmentNotes": "契約キットは `conformance/`（`CONTRACT_VERSION`、sha256 の `MANIFEST`）にあり、パッケージには含まれません。キットの各ケースは個別の jest テストとして実行され、`test/conformance/CASES.md` がケースとテストを対応付けます。ライブテストは dev に対してのみ、3 つの変数がすべて設定されたときに実行され、本番のホストは拒否されます。"

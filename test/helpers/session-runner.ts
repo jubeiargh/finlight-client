@@ -333,13 +333,18 @@ async function checkExpect(
       const item = probe.items[c.items++];
       expect(item.kind).toBe(step.kind);
       if (step.id) expect(item.data?.id).toBe(step.id);
+      if (step.eventId) expect(item.eventId).toBe(step.eventId);
       break;
     }
-    case 'duplicateDropped':
+    case 'duplicateDropped': {
+      // The dedupe key is the frame's eventId; the dropped frame never reaches the iteration.
       await waitFor(() => probe.duplicates.length > c.duplicates, 'duplicate dropped');
-      expect(probe.duplicates[c.duplicates++]).toBe(step.id ?? probe.duplicates[c.duplicates - 1]);
-      expect(probe.items.filter((i) => i.kind !== 'other').length).toBeLessThanOrEqual(probe.items.length);
+      const dropped = probe.duplicates[c.duplicates++];
+      if (step.eventId) expect(dropped).toBe(step.eventId);
+      await flushIo();
+      expect(probe.items.slice(c.items).filter((i) => i.kind !== 'other')).toHaveLength(0);
       break;
+    }
     case 'liveness':
       await waitFor(() => probe.pongs > c.pongs, 'pong refreshing the watchdog');
       c.pongs = probe.pongs;

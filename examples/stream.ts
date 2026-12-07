@@ -5,7 +5,7 @@ import { createClient } from './client';
 export async function main(maxItems = 5, signal?: AbortSignal): Promise<void> {
   const client = createClient();
   const stream = client.stream(
-    { query: 'ticker:NVDA OR ticker:AMD', language: 'en', includeUpdates: true, include: ['companies'] },
+    { query: 'ticker:NVDA OR ticker:AMD', languages: ['en'], includeUpdates: true, include: ['companies'] },
     {
       ...(signal ? { signal } : {}),
       onAdmitted: (a) => console.log(`admitted, lease ${a.leaseId}`),

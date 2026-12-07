@@ -15,7 +15,7 @@
   "req_ts": "TypeScript를 사용할 때만",
   "req_ws": "SDK와 함께 설치됩니다",
   "h_quickstart": "빠른 시작",
-  "quickstartNote": "SDK는 사용자가 설정한 파라미터만 보내고 기본값을 추가하지 않습니다. `limit`(20), `languages`(`['en']`), 기간은 서버가 정합니다. SDK가 모르는 파라미터 이름은 요청 전에 `FinlightValidationError`를 발생시킵니다. 서버는 그런 이름을 조용히 무시하면서도 호출 횟수에 포함하기 때문입니다.",
+  "quickstartNote": "SDK는 사용자가 설정한 파라미터만 보내고 기본값을 추가하지 않습니다. `limit`(20), `languages`(`['en']`), 기간은 서버가 정합니다. SDK가 모르는 파라미터 이름은 요청 전에 `FinlightValidationError`를 발생시킵니다. 서버는 그런 이름을 400으로 거부하면서도 호출 횟수에 포함하기 때문입니다.",
   "h_search": "기사 검색",
   "searchIntro": "`articles.search`는 한 페이지를 반환합니다. `articles.searchAll`은 커서를 자동으로 따라갑니다.",
   "searchNotes": [
@@ -59,7 +59,9 @@
     "- 루프를 벗어나거나, `stream.close()`를 호출하거나, abort 신호를 보내면 소켓이 닫히고 모든 타이머가 멈춥니다.",
     "- 키 거부, WebSocket이 없는 요금제, 잘못된 구독, 사유가 `connection_limit`인 선점(`PreemptedError`)이 발생하면 스트림은 오류로 끝납니다. 그 밖의 문제는 `onError`로 전달되고 스트림은 계속 실행됩니다.",
     "- **WebSocket 할당량 소진.** 이번 기간의 할당량을 다 쓰면(연결 거부 또는 사유가 `quota_exceeded`인 선점) 스트림은 끝나지 않고, 할당량이 다시 허용될 때까지 1시간마다 다시 시도합니다. 각 시도는 경고로 기록되고 `onQuotaWait`로 전달됩니다. `quotaReconnect: false`로 설정하면 대신 오류로 스트림을 끝냅니다. 간격은 `quotaReconnectIntervalMs`로 바꿀 수 있습니다. REST 호출은 기다리지 않으며, 월간 429는 즉시 실패합니다.",
-    "- `rawStream`에는 `include`도, 보강 관련 필터도 없습니다. `sourceTypes`와 `excludeSourceTypes`는 사용할 수 있습니다."
+    "- `rawStream`은 raw 필터만 받습니다: `query`, `sources`, `excludeSources`, `sourceTypes`, `excludeSourceTypes`, `languages`, 그리고 `includeUpdates`와 `clientNonce`. 보강 필터나 `include`를 넣으면 연결 전에 `FinlightValidationError`가 발생합니다.",
+    "- **필터.** `stream`은 `articles.search`의 모든 필터(공통 타입 `ArticleFilters`)와 `include`, `includeUpdates`, `clientNonce`를 받습니다. 4.1부터 스트림 필터는 `languages`(목록)와 `hasContent`입니다. 이전 이름 `language`와 `excludeEmptyContent`는 `FinlightValidationError`를 발생시키며, 서버도 거부합니다.",
+    "- **중복.** 기사 항목에는 `eventId`, `occurredAt`, `payloadVersion`, 업데이트의 경우 `changedFields`가 있습니다. 스트림은 반복된 `eventId`를 스스로 버리며, 재연결과 연결 갱신 후에도 마찬가지입니다. 스트림마다 최대 10,000개(`DEDUPE_CACHE_SIZE`)를 기억하고 가장 오래된 것부터 지웁니다. 두 스트림은 이 기억을 공유하지 않으므로 같은 이벤트가 양쪽에 도착할 수 있습니다."
   ],
   "h_webhooks": "웹훅",
   "webhooksIntro": "`Webhooks.constructEvent(rawBody, headers, secret)`는 서명과 타임스탬프(기본 허용 오차 300초)를 확인한 다음 본문을 읽습니다. `WebhookEvent`를 반환하며, 서명은 올바르지만 이전 형식인 본문에는 `WrongPayloadVersion` 결과를 반환합니다.",
@@ -138,7 +140,7 @@
   "cfg_reconnect": "스트림 재연결 백오프: 첫 대기와 최대 대기.",
   "cfg_longBackoff": "\"연결 수 초과\" 및 429 연결 거부 후 대기 시간.",
   "cfg_searchFailedThreshold": "`SEARCH_FAILED`가 이만큼 연속되면 `onError`로 오류를 보냅니다.",
-  "cfg_dedupe": "스트림별 중복 필터의 항목 수.",
+  "cfg_dedupe": "스트림별 중복 필터가 기억하는 eventId 수. 최댓값이기도 합니다(`DEDUPE_CACHE_SIZE`). 더 큰 값은 최댓값으로 줄어듭니다.",
   "cfg_maxMessageBytes": "수신 스트림 메시지의 최대 크기.",
   "cfg_connectTimeout": "WebSocket 핸드셰이크 타임아웃.",
   "developmentNotes": "계약 키트는 `conformance/`(`CONTRACT_VERSION`, sha256 `MANIFEST`)에 있으며 패키지에 포함되지 않습니다. 키트의 각 케이스는 별도의 jest 테스트로 실행되고, `test/conformance/CASES.md`가 케이스와 테스트를 연결합니다. 라이브 테스트는 dev에서만, 세 변수가 모두 설정된 경우에만 실행되며 운영 호스트는 거부됩니다."

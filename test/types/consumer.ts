@@ -1,6 +1,7 @@
 // Type test: compiles against the published declarations (dist/*.d.ts) with the oldest supported
 // TypeScript (5.0) and the current one. Not run, only type-checked.
 import {
+  DEDUPE_CACHE_SIZE,
   FinlightClient,
   Webhooks,
   WrongPayloadVersion,
@@ -8,6 +9,9 @@ import {
   isFinlightApiError,
   toDate,
   type Article,
+  type ArticleFilters,
+  type RawStreamParams,
+  type StreamParams,
   type EventType,
   type SearchParams,
   type StreamEvent,
@@ -31,10 +35,26 @@ if (contentPresent(article)) {
 const unchecked: string | null = article.content;
 const when: Date | null = toDate(article.publishedAt);
 void client.rawStream({ sourceTypes: ['newswire', 'a-future-type'], excludeSourceTypes: ['blog'] });
+// One filter type for search and stream; raw takes the subset only.
+const filters: ArticleFilters = { languages: ['en', 'de'], hasContent: false, roles: ['subject'] };
+const streamParams: StreamParams = { ...filters, include: ['events'], includeUpdates: true };
+const rawParams: RawStreamParams = { languages: ['en'], sources: [] };
+void client.stream(streamParams);
+void client.rawStream(rawParams);
+// @ts-expect-error raw is delivered before tagging: no enrichment filter
+void client.rawStream({ roles: ['subject'] });
+// @ts-expect-error raw has no include
+void client.rawStream({ include: ['content'] });
+// @ts-expect-error renamed to languages (no alias)
+void client.stream({ language: 'en' });
 async function consume(): Promise<void> {
   for await (const ev of client.stream({ include: ['companies'], sourceTypes: ['newswire'] })) {
     const item: StreamEvent = ev;
     if (item.kind === 'created' || item.kind === 'updated') void item.data?.id;
+    const eventId: string | undefined = item.eventId;
+    const changed: readonly string[] | undefined = item.changedFields;
+    void eventId;
+    void changed;
   }
 }
 const result = Webhooks.constructEvent('{}', { 'x-webhook-signature': 's' }, 'secret');
@@ -50,3 +70,5 @@ void open;
 void unchecked;
 void when;
 void consume;
+const cacheSize: number = DEDUPE_CACHE_SIZE;
+void cacheSize;

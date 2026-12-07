@@ -45,7 +45,7 @@ const page = await client.articles.search({
 for (const article of page.articles) console.log(article.publishedAt, article.title);
 ```
 
-The SDK sends only the parameters you set. It adds no defaults: the server decides `limit` (20), `languages` (`['en']`) and the time range. A parameter name the SDK does not know throws `FinlightValidationError` before any request, because the server would ignore it silently and still count the call.
+The SDK sends only the parameters you set. It adds no defaults: the server decides `limit` (20), `languages` (`['en']`) and the time range. A parameter name the SDK does not know throws `FinlightValidationError` before any request, because the server would reject it with a 400 that still counts as a call.
 
 ## Search articles
 
@@ -134,7 +134,13 @@ const published: Date | null = toDate(article.publishedAt); // strict RFC 3339, 
 
 ```ts
 const stream = client.stream(
-  { query: 'ticker:NVDA', language: 'en', includeUpdates: true, include: ['companies', 'events'] },
+  {
+    query: 'ticker:NVDA',
+    languages: ['en'],
+    minImportance: 'high', // every filter of articles.search works on the stream
+    includeUpdates: true,
+    include: ['companies', 'events'],
+  },
   {
     onAdmitted: (a) => console.log('admitted', a.leaseId),
     onReconnect: (r) => console.log('reconnected', r.reason, 'last seen', r.lastSeenAt),
@@ -143,12 +149,14 @@ const stream = client.stream(
 );
 
 for await (const item of stream) {
-  if (item.kind === 'created' || item.kind === 'updated') console.log(item.kind, item.data?.title);
+  if (item.kind === 'created' || item.kind === 'updated') {
+    console.log(item.kind, item.eventId, item.occurredAt, item.changedFields, item.data?.title);
+  }
   // item.kind === 'other': an event this SDK version does not know yet; rawJson(item) has the frame
 }
 
 // Raw: the article skeleton before enrichment; no include
-for await (const item of client.rawStream({ query: 'source:www.reuters.com' })) {
+for await (const item of client.rawStream({ query: 'source:www.reuters.com', languages: ['en'] })) {
   console.log(item.data?.firstSeenAt, item.data?.title);
 }
 ```
@@ -164,7 +172,9 @@ Things to know:
 - Leaving the loop, `stream.close()` or the abort signal closes the socket and stops all timers.
 - A stream ends with an error for a refused key, a plan without WebSockets, an invalid subscribe and a `connection_limit` preemption (`PreemptedError`). Other problems go to `onError` and the stream keeps running.
 - **Used-up WebSocket quota.** When the quota of the period is used up (refused dial or `quota_exceeded` preemption), the stream does not end: it tries again every hour until the quota allows it. Each attempt is logged as a warning and reported to `onQuotaWait`. Set `quotaReconnect: false` to end the stream with the error instead; `quotaReconnectIntervalMs` changes the interval. REST calls never wait: a monthly 429 fails at once.
-- `rawStream` has no `include` and no enrichment filters. `sourceTypes` and `excludeSourceTypes` work on it.
+- `rawStream` takes the raw filters only: `query`, `sources`, `excludeSources`, `sourceTypes`, `excludeSourceTypes`, `languages`, plus `includeUpdates` and `clientNonce`. An enrichment filter or `include` throws `FinlightValidationError` before the dial.
+- **Filters.** `stream` takes every filter of `articles.search` (the shared type `ArticleFilters`) plus `include`, `includeUpdates` and `clientNonce`. Since 4.1 the stream filters are `languages` (a list) and `hasContent`; the old names `language` and `excludeEmptyContent` throw `FinlightValidationError`, and the server rejects them too.
+- **Duplicates.** Article items carry `eventId`, `occurredAt`, `payloadVersion` and, on updates, `changedFields`. The stream drops a repeated `eventId` itself, also across reconnects and renewals. It remembers up to 10,000 ids per stream (`DEDUPE_CACHE_SIZE`), oldest first out. Two streams never share this memory, so the same event can arrive on both.
 
 ## Webhooks
 
@@ -280,7 +290,7 @@ await client.articles.search({ query: 'ticker:TSLA' }, { signal: controller.sign
 | `longBackoffMs` | `60000` | Wait after "too many connections" and 429 dial refusals. |
 | `quotaReconnect` / `quotaReconnectIntervalMs` | `true` / `3600000` | Streams only: when the WebSocket quota is used up, retry every hour (`false` ends the stream with the error). REST never waits for a new quota. |
 | `searchFailedThreshold` | `5` | After this many `SEARCH_FAILED` in a row an error goes to `onError`. |
-| `dedupeCacheSize` | `1000` | Entries of the duplicate filter per stream. |
+| `dedupeCacheSize` | `10000` | Event ids the duplicate filter remembers per stream. Also the maximum (`DEDUPE_CACHE_SIZE`); a larger value is capped. |
 | `maxMessageBytes` | `33554432` (32 MiB, min. 16 MiB) | Largest incoming stream message. |
 | `connectTimeoutMs` | `30000` | WebSocket handshake timeout. |
 | `fetch` / `wsAgent` | - | Your own `fetch` (REST) and HTTP agent (WebSocket), e.g. for a proxy. Their own timeouts then apply; make sure they do not retry on their own. |
@@ -324,6 +334,7 @@ The full guide is on [docs.finlight.me](https://docs.finlight.me). The main chan
 | `page`, `pageSize` | `limit`, `cursor` (`searchAll` pages for you) |
 | `order: 'ASC' / 'DESC'` | `order: 'asc' / 'desc'` |
 | `language: 'en'` | `languages: ['en']` |
+| `excludeEmptyContent: true` | `hasContent: true` |
 | `isUpdate` | `article.updated` (`item.kind === 'updated'`) |
 | webhook body = article | `event.data` + `event.eventId` |
 

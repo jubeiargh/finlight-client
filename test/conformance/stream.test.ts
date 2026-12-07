@@ -1,7 +1,7 @@
 import { createServer, type Server } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { FinlightClient } from '../../src/client';
-import { FinlightApiError } from '../../src/errors';
+import { FinlightApiError, FinlightValidationError } from '../../src/errors';
 import { rawJson } from '../../src/internal/raw';
 import { waitFor } from '../helpers/fake-clock';
 import { caseName, KIT_API_KEY, loadFixture } from '../helpers/kit';
@@ -221,4 +221,55 @@ describe('S: WebSocket sessions', () => {
       },
     });
   });
+
+  // S-30 and S-31 script a key this SDK never sends: the SDK rejects it locally before any dial,
+  // and the session (minus that key) checks that the server's answer still ends the stream.
+  for (const [id, file, key, value, issue] of [
+    ['S-30', 'validation-failed-renamed-field.json', 'language', 'en', 'renamed to languages'],
+    ['S-31', 'validation-failed-unknown-field.json', 'limit', 10, 'not available on a stream'],
+  ] as const) {
+    test(caseName(id), async () => {
+      const client = new FinlightClient({ apiKey: KIT_API_KEY, wssUrl: ws.url });
+      expect(() => client.stream({ [key]: value } as never)).toThrow(FinlightValidationError);
+      expect(ws.dialCount).toBe(0);
+      await runSession(ws, session(file), {
+        forbiddenKeys: [key],
+        after: async ({ probe }) => {
+          const err = probe.terminal as FinlightApiError;
+          expect(err.errors).toEqual([{ field: key, issue, constraints: { [key]: issue } }]);
+          expect(ws.dialCount).toBe(1);
+        },
+      });
+    });
+  }
+  test(caseName('S-32'), () =>
+    runSession(ws, session('validation-failed-bad-query.json'), {
+      after: async ({ probe }) => {
+        const err = probe.terminal as FinlightApiError;
+        expect(err.code).toBe('VALIDATION_FAILED');
+        expect(err.errors[0].field).toBe('badQuery');
+        expect(err.errors[0].issue).toBe('Unexpected end of input');
+        expect(ws.dialCount).toBe(1);
+      },
+    }),
+  );
+  test(caseName('S-33'), () =>
+    runSession(ws, session('rotation-replay-dropped.json'), {
+      after: async ({ probe }) => {
+        expect(probe.items.filter((i) => i.kind === 'created')).toHaveLength(1);
+        expect(probe.duplicates).toEqual(['evt_6wbYaAtsTvxgIZBO4O7Wf9']);
+      },
+    }),
+  );
+  test(caseName('S-34'), () =>
+    runSession(ws, session('updates-same-payload.json'), {
+      after: async ({ probe }) => {
+        expect(probe.items.map((i) => i.eventId)).toEqual([
+          'evt_M9AQr0U4wTmUTFXZxha_1t',
+          'evt_QnMGCz2sB2OE81W5p2wzsp',
+        ]);
+        expect(probe.duplicates).toEqual([]);
+      },
+    }),
+  );
 });

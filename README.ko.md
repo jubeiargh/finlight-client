@@ -47,7 +47,7 @@ const page = await client.articles.search({
 for (const article of page.articles) console.log(article.publishedAt, article.title);
 ```
 
-SDK는 사용자가 설정한 파라미터만 보내고 기본값을 추가하지 않습니다. `limit`(20), `languages`(`['en']`), 기간은 서버가 정합니다. SDK가 모르는 파라미터 이름은 요청 전에 `FinlightValidationError`를 발생시킵니다. 서버는 그런 이름을 조용히 무시하면서도 호출 횟수에 포함하기 때문입니다.
+SDK는 사용자가 설정한 파라미터만 보내고 기본값을 추가하지 않습니다. `limit`(20), `languages`(`['en']`), 기간은 서버가 정합니다. SDK가 모르는 파라미터 이름은 요청 전에 `FinlightValidationError`를 발생시킵니다. 서버는 그런 이름을 400으로 거부하면서도 호출 횟수에 포함하기 때문입니다.
 
 ## 기사 검색
 
@@ -136,7 +136,13 @@ const published: Date | null = toDate(article.publishedAt); // strict RFC 3339, 
 
 ```ts
 const stream = client.stream(
-  { query: 'ticker:NVDA', language: 'en', includeUpdates: true, include: ['companies', 'events'] },
+  {
+    query: 'ticker:NVDA',
+    languages: ['en'],
+    minImportance: 'high', // every filter of articles.search works on the stream
+    includeUpdates: true,
+    include: ['companies', 'events'],
+  },
   {
     onAdmitted: (a) => console.log('admitted', a.leaseId),
     onReconnect: (r) => console.log('reconnected', r.reason, 'last seen', r.lastSeenAt),
@@ -145,12 +151,14 @@ const stream = client.stream(
 );
 
 for await (const item of stream) {
-  if (item.kind === 'created' || item.kind === 'updated') console.log(item.kind, item.data?.title);
+  if (item.kind === 'created' || item.kind === 'updated') {
+    console.log(item.kind, item.eventId, item.occurredAt, item.changedFields, item.data?.title);
+  }
   // item.kind === 'other': an event this SDK version does not know yet; rawJson(item) has the frame
 }
 
 // Raw: the article skeleton before enrichment; no include
-for await (const item of client.rawStream({ query: 'source:www.reuters.com' })) {
+for await (const item of client.rawStream({ query: 'source:www.reuters.com', languages: ['en'] })) {
   console.log(item.data?.firstSeenAt, item.data?.title);
 }
 ```
@@ -166,7 +174,9 @@ for await (const item of client.rawStream({ query: 'source:www.reuters.com' })) 
 - 루프를 벗어나거나, `stream.close()`를 호출하거나, abort 신호를 보내면 소켓이 닫히고 모든 타이머가 멈춥니다.
 - 키 거부, WebSocket이 없는 요금제, 잘못된 구독, 사유가 `connection_limit`인 선점(`PreemptedError`)이 발생하면 스트림은 오류로 끝납니다. 그 밖의 문제는 `onError`로 전달되고 스트림은 계속 실행됩니다.
 - **WebSocket 할당량 소진.** 이번 기간의 할당량을 다 쓰면(연결 거부 또는 사유가 `quota_exceeded`인 선점) 스트림은 끝나지 않고, 할당량이 다시 허용될 때까지 1시간마다 다시 시도합니다. 각 시도는 경고로 기록되고 `onQuotaWait`로 전달됩니다. `quotaReconnect: false`로 설정하면 대신 오류로 스트림을 끝냅니다. 간격은 `quotaReconnectIntervalMs`로 바꿀 수 있습니다. REST 호출은 기다리지 않으며, 월간 429는 즉시 실패합니다.
-- `rawStream`에는 `include`도, 보강 관련 필터도 없습니다. `sourceTypes`와 `excludeSourceTypes`는 사용할 수 있습니다.
+- `rawStream`은 raw 필터만 받습니다: `query`, `sources`, `excludeSources`, `sourceTypes`, `excludeSourceTypes`, `languages`, 그리고 `includeUpdates`와 `clientNonce`. 보강 필터나 `include`를 넣으면 연결 전에 `FinlightValidationError`가 발생합니다.
+- **필터.** `stream`은 `articles.search`의 모든 필터(공통 타입 `ArticleFilters`)와 `include`, `includeUpdates`, `clientNonce`를 받습니다. 4.1부터 스트림 필터는 `languages`(목록)와 `hasContent`입니다. 이전 이름 `language`와 `excludeEmptyContent`는 `FinlightValidationError`를 발생시키며, 서버도 거부합니다.
+- **중복.** 기사 항목에는 `eventId`, `occurredAt`, `payloadVersion`, 업데이트의 경우 `changedFields`가 있습니다. 스트림은 반복된 `eventId`를 스스로 버리며, 재연결과 연결 갱신 후에도 마찬가지입니다. 스트림마다 최대 10,000개(`DEDUPE_CACHE_SIZE`)를 기억하고 가장 오래된 것부터 지웁니다. 두 스트림은 이 기억을 공유하지 않으므로 같은 이벤트가 양쪽에 도착할 수 있습니다.
 
 ## 웹훅
 
@@ -282,7 +292,7 @@ await client.articles.search({ query: 'ticker:TSLA' }, { signal: controller.sign
 | `longBackoffMs` | `60000` | "연결 수 초과" 및 429 연결 거부 후 대기 시간. |
 | `quotaReconnect` / `quotaReconnectIntervalMs` | `true` / `3600000` | 스트림 전용: WebSocket 할당량을 다 쓰면 1시간마다 재시도(`false`이면 오류로 스트림 종료). REST는 새 할당량을 기다리지 않습니다. |
 | `searchFailedThreshold` | `5` | `SEARCH_FAILED`가 이만큼 연속되면 `onError`로 오류를 보냅니다. |
-| `dedupeCacheSize` | `1000` | 스트림별 중복 필터의 항목 수. |
+| `dedupeCacheSize` | `10000` | 스트림별 중복 필터가 기억하는 eventId 수. 최댓값이기도 합니다(`DEDUPE_CACHE_SIZE`). 더 큰 값은 최댓값으로 줄어듭니다. |
 | `maxMessageBytes` | `33554432` (32 MiB, min. 16 MiB) | 수신 스트림 메시지의 최대 크기. |
 | `connectTimeoutMs` | `30000` | WebSocket 핸드셰이크 타임아웃. |
 | `fetch` / `wsAgent` | - | 직접 만든 `fetch`(REST)와 HTTP 에이전트(WebSocket). 예를 들어 프록시용입니다. 이 경우 그 자체의 타임아웃이 적용되며, 스스로 재시도하지 않도록 해야 합니다. |
@@ -326,6 +336,7 @@ SDK는 기본적으로 아무것도 출력하지 않습니다. `NODE_DEBUG=finli
 | `page`, `pageSize` | `limit`, `cursor` (`searchAll` pages for you) |
 | `order: 'ASC' / 'DESC'` | `order: 'asc' / 'desc'` |
 | `language: 'en'` | `languages: ['en']` |
+| `excludeEmptyContent: true` | `hasContent: true` |
 | `isUpdate` | `article.updated` (`item.kind === 'updated'`) |
 | 웹훅 본문 = 기사 | `event.data` + `event.eventId` |
 
