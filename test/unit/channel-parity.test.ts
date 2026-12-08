@@ -10,7 +10,6 @@ import { WsMock } from '../helpers/ws-mock';
 
 /*
  * v3 channel parity: search, stream and rawStream share one filter set (contract.md 2.2, 3.2).
- * The "Review Focus" blocks are the checks every SDK runs for phase 7.
  */
 
 let ws: WsMock;
@@ -175,7 +174,7 @@ describe('one filter set for every channel', () => {
   });
 });
 
-describe('Review Focus 5: absent, false and [] reach the wire as the caller set them', () => {
+describe('absent, false and [] reach the wire as the caller set them', () => {
   test('stream: hasContent false and empty lists are sent; unset filters are absent', async () => {
     const frame = await subscribeFrame(false, {
       query: 'q',
@@ -207,7 +206,7 @@ describe('Review Focus 5: absent, false and [] reach the wire as the caller set 
   });
 });
 
-describe('Review Focus 4: raw takes no enrichment filter and no include', () => {
+describe('raw takes no enrichment filter and no include', () => {
   test.each([
     ['roles', ['subject']],
     ['minRelevance', 0.5],
@@ -234,6 +233,13 @@ describe('Review Focus 4: raw takes no enrichment filter and no include', () => 
         : /not available on raw: raw is delivered before tagging$/,
     );
     expect(ws.dialCount).toBe(0);
+  });
+
+  test.each([undefined, null])('rawStream({ include: %s }) means not set', async (include) => {
+    expect(await subscribeFrame(true, { include } as never)).toEqual({
+      payloadVersion: 3,
+      clientNonce: 'n-1',
+    });
   });
 });
 
@@ -311,7 +317,7 @@ describe('frame metadata', () => {
   });
 });
 
-describe('Review Focus 1: the dedupe cache survives a reconnect', () => {
+describe('the dedupe cache survives a reconnect', () => {
   test.each([false, true])(
     'raw=%s: a replay after the reconnect is dropped; a new eventId for the same article comes through',
     async (raw) => {
@@ -353,7 +359,7 @@ describe('Review Focus 1: the dedupe cache survives a reconnect', () => {
   );
 });
 
-describe('Review Focus 2: parallel streams of one client share no cache', () => {
+describe('parallel streams of one client share no cache', () => {
   test('the same eventId arrives on both streams', async () => {
     const client = new FinlightClient({ apiKey: KIT_API_KEY, wssUrl: ws.url });
     const a = client.stream({ include: ['companies'] });
@@ -383,7 +389,7 @@ describe('Review Focus 2: parallel streams of one client share no cache', () => 
   });
 });
 
-describe('Review Focus 3: the dedupe cache is bounded', () => {
+describe('the dedupe cache is bounded', () => {
   test('DEDUPE_CACHE_SIZE is 10000 and the default', () => {
     expect(DEDUPE_CACHE_SIZE).toBe(10_000);
     expect(DEFAULTS.dedupeCacheSize).toBe(10_000);

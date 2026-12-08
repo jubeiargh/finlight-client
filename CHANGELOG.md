@@ -13,16 +13,17 @@ The stream takes the same filters as search. Only the renamed stream filters bre
 ### Added
 
 - `ArticleFilters`: the 19 article filters of `POST /v3/articles/search`, shared by `SearchParams` and `StreamParams`. `stream` gains `languages`, `hasContent`, `roles`, `minRelevance`, `sectors`, `companyCountries`, `exchanges`, `eventTypes`, `eventDirections` and `minImportance`. `RawFilters` is the raw subset (`query`, `sources`, `excludeSources`, `sourceTypes`, `excludeSourceTypes`, `languages`) used by `RawStreamParams`. `ARTICLE_FILTER_KEYS` and `RAW_FILTER_KEYS` list them in contract order; `SearchChannel` holds the search-only keys.
-- `StreamParams` and `RawStreamParams` take an optional `clientNonce`; without it the SDK still sets one per connection.
+- `StreamParams` and `RawStreamParams` take an optional `clientNonce`; without it the SDK still sets one per connection. An empty `clientNonce` (`''`) throws `FinlightValidationError` locally.
 - Stream items carry the frame metadata: `eventId`, `occurredAt`, `payloadVersion` and, on `article.updated`, `changedFields`. Each key is set only when the frame has it.
 - `DEDUPE_CACHE_SIZE` (10000): the most event ids one stream remembers for dedupe.
-- Local key errors read `<method> parameter "<key>": <issue>` with the issue texts of the server: `renamed to languages`, `renamed to hasContent`, `renamed to sources`; `use include with payloadVersion 3` for `includeContent`, `includeEntities`, `includeEvents` and `extended` (search and `stream`; on `rawStream` they are `unknown field`); `not available on a stream` for `from`, `to`, `orderBy`, `order`, `limit` and `cursor`; `not available on raw: raw is delivered before tagging` for a filter outside the raw subset; `unknown field` for any other key.
+- Local key errors read `<method> parameter "<key>": <issue>` with the issue texts of the server: `renamed to languages`, `renamed to hasContent`, `renamed to sources`; `use include with payloadVersion 3` for `includeContent`, `includeEntities`, `includeEvents` and `extended` (search and `stream`; on `rawStream` they are `unknown field`); `not available on a stream` for `from`, `to`, `orderBy`, `order`, `limit` and `cursor`; `not available on raw: raw is delivered before tagging` for a filter outside the raw subset; `raw delivers the skeleton only: <values>` for `include` on `rawStream`; `unknown field` for any other key. A `payloadVersion` you set on `stream` or `rawStream` is refused with `set by the SDK; leave it out` (the SDK sends `payloadVersion` 3 itself).
 
 ### Changed
 
 - The stream dedupes on `eventId` instead of event, article id and payload. The cache belongs to one stream, survives reconnects and renewals, and is never shared between streams. Two `article.updated` frames with the same data but different `eventId` are both delivered; a replayed initial push with a known `eventId` is dropped. A frame without `eventId` is delivered without dedupe.
 - `dedupeCacheSize` defaults to 10000 (was 1000) and is capped at `DEDUPE_CACHE_SIZE`; a larger value logs a warning. `0` turns dedupe off. When full, the id inserted first is forgotten first.
 - `languages: []` and a `minRelevance` outside 0 to 1 throw `FinlightValidationError` on `stream` and `rawStream`, as they already did on search.
+- `rawStream({ include: undefined })` and `rawStream({ include: null })` mean not set; any other `include` on `rawStream` still throws.
 - `errors[].issue` of a stream `VALIDATION_FAILED` is the issue text the server sends.
 
 ### Contract

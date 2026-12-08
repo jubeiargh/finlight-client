@@ -18,7 +18,8 @@ import { PAYLOAD_VERSION } from './vocab';
  *   no `to = now`, no `limit`). An empty search sends exactly `{}`.
  * - Unknown keys are rejected before any network call (the server would drop them
  *   silently and still charge the call). Values of vocabularies are not checked here.
- * - `undefined` means "not set". `null` is rejected: leave the key out instead.
+ * - `undefined` means "not set". `null` is rejected: leave the key out instead. The one exception
+ *   is `include` on a raw stream, where `null` also means not set (raw takes no include at all).
  */
 
 type List<T> = readonly T[];
@@ -249,7 +250,9 @@ export function assertParamsObject(params: unknown, what: string): Record<string
   return params as Record<string, unknown>;
 }
 
-function keyIssue(key: string, what: 'search' | 'stream' | 'rawStream'): string {
+type Channel = 'search' | 'stream' | 'rawStream';
+
+function keyIssue(key: string, what: Channel): string {
   if (Object.prototype.hasOwnProperty.call(RENAMED, key)) return RENAMED[key];
   if (what === 'search') return V2_SWITCHES.has(key) ? ISSUE_USE_INCLUDE : ISSUE_UNKNOWN;
   if (SEARCH_ONLY.has(key)) return ISSUE_NOT_ON_STREAM;
@@ -259,11 +262,15 @@ function keyIssue(key: string, what: 'search' | 'stream' | 'rawStream'): string 
   return (ARTICLE_FILTER_KEYS as readonly string[]).includes(key) ? ISSUE_NOT_ON_RAW : ISSUE_UNKNOWN;
 }
 
-function checkKeys(params: Record<string, unknown>, allowed: Record<string, Kind>, what: string): void {
+function checkKeys(
+  params: Record<string, unknown>,
+  allowed: Record<string, Kind>,
+  what: Channel | 'companies.search',
+): void {
   for (const key of Object.keys(params)) {
     if (Object.prototype.hasOwnProperty.call(allowed, key)) continue;
-    const issue =
-      what === 'search' || what === 'stream' || what === 'rawStream' ? keyIssue(key, what) : ISSUE_UNKNOWN;
+    // Lookups know no channel issues: a foreign key is an unknown field, as on REST (contract.md 2.1).
+    const issue = what === 'companies.search' ? ISSUE_UNKNOWN : keyIssue(key, what);
     fail(`${what} parameter "${key}": ${issue}`, key);
   }
 }
@@ -307,7 +314,7 @@ function convert(key: string, kind: Kind, value: unknown): unknown {
 function build(
   params: Record<string, unknown>,
   allowed: Record<string, Kind>,
-  what: string,
+  what: Channel,
 ): Record<string, unknown> {
   checkKeys(params, allowed, what);
   const out: Record<string, unknown> = {};
@@ -360,12 +367,17 @@ export function buildSearchBody(input: unknown): Record<string, unknown> {
  * caller set one; otherwise the stream adds its own per connection.
  */
 export function buildSubscribe(input: unknown, raw: boolean): Record<string, unknown> {
-  const params = assertParamsObject(input, raw ? 'rawStream' : 'stream');
+  let params = assertParamsObject(input, raw ? 'rawStream' : 'stream');
   if (raw && Object.prototype.hasOwnProperty.call(params, 'include')) {
-    // contract.md 3.2: "raw delivers the skeleton only: <values>". Locally `[]` fails too: send no include.
-    const values = Array.isArray(params.include) ? params.include.filter((v) => typeof v === 'string') : [];
-    const suffix = values.length > 0 ? `: ${values.join(', ')}` : '';
-    fail(`rawStream parameter "include": raw delivers the skeleton only${suffix}`, 'include');
+    if (params.include !== undefined && params.include !== null) {
+      // contract.md 3.2: "raw delivers the skeleton only: <values>". Locally `[]` fails too: send no include.
+      const values = Array.isArray(params.include) ? params.include.filter((v) => typeof v === 'string') : [];
+      const suffix = values.length > 0 ? `: ${values.join(', ')}` : '';
+      fail(`rawStream parameter "include": raw delivers the skeleton only${suffix}`, 'include');
+    }
+    // undefined or null: not set.
+    const { include: _notSet, ...rest } = params;
+    params = rest;
   }
   const fields = build(params, raw ? RAW_STREAM_KEYS : STREAM_KEYS, raw ? 'rawStream' : 'stream');
   checkLanguages(fields);
