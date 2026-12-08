@@ -121,7 +121,13 @@ const published: Date | null = toDate(article.publishedAt); // strict RFC 3339, 
 
 ```ts
 const stream = client.stream(
-  { query: 'ticker:NVDA', language: 'en', includeUpdates: true, include: ['companies', 'events'] },
+  {
+    query: 'ticker:NVDA',
+    languages: ['en'],
+    minImportance: 'high', // every filter of articles.search works on the stream
+    includeUpdates: true,
+    include: ['companies', 'events'],
+  },
   {
     onAdmitted: (a) => console.log('admitted', a.leaseId),
     onReconnect: (r) => console.log('reconnected', r.reason, 'last seen', r.lastSeenAt),
@@ -130,12 +136,14 @@ const stream = client.stream(
 );
 
 for await (const item of stream) {
-  if (item.kind === 'created' || item.kind === 'updated') console.log(item.kind, item.data?.title);
+  if (item.kind === 'created' || item.kind === 'updated') {
+    console.log(item.kind, item.eventId, item.occurredAt, item.changedFields, item.data?.title);
+  }
   // item.kind === 'other': an event this SDK version does not know yet; rawJson(item) has the frame
 }
 
 // Raw: the article skeleton before enrichment; no include
-for await (const item of client.rawStream({ query: 'source:www.reuters.com' })) {
+for await (const item of client.rawStream({ query: 'source:www.reuters.com', languages: ['en'] })) {
   console.log(item.data?.firstSeenAt, item.data?.title);
 }
 ```
@@ -246,7 +254,7 @@ await client.articles.search({ query: 'ticker:TSLA' }, { signal: controller.sign
 | `longBackoffMs` | `60000` | {{cfg_longBackoff}} |
 | `quotaReconnect` / `quotaReconnectIntervalMs` | `true` / `3600000` | {{cfg_quota}} |
 | `searchFailedThreshold` | `5` | {{cfg_searchFailedThreshold}} |
-| `dedupeCacheSize` | `1000` | {{cfg_dedupe}} |
+| `dedupeCacheSize` | `10000` | {{cfg_dedupe}} |
 | `maxMessageBytes` | `33554432` (32 MiB, min. 16 MiB) | {{cfg_maxMessageBytes}} |
 | `connectTimeoutMs` | `30000` | {{cfg_connectTimeout}} |
 | `fetch` / `wsAgent` | - | {{cfg_transport}} |
@@ -287,6 +295,7 @@ await client.articles.search({ query: 'ticker:TSLA' }, { signal: controller.sign
 | `page`, `pageSize` | `limit`, `cursor` (`searchAll` pages for you) |
 | `order: 'ASC' / 'DESC'` | `order: 'asc' / 'desc'` |
 | `language: 'en'` | `languages: ['en']` |
+| `excludeEmptyContent: true` | `hasContent: true` |
 | `isUpdate` | `article.updated` (`item.kind === 'updated'`) |
 | {{mig_webhookBody}} | `event.data` + `event.eventId` |
 

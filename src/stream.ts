@@ -1,8 +1,9 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import WebSocket from 'ws';
 import type { ClientRequest, IncomingMessage } from 'node:http';
 import type { ResolvedConfig } from './config';
 import { decodeArticleStrict } from './decode';
+import { EventIdCache } from './dedupe';
 import {
   FinlightApiError,
   FinlightDecodeError,
@@ -14,7 +15,7 @@ import {
   type FieldIssue,
 } from './errors';
 import { decodeFrame, type DecodedFrame } from './frames';
-import { canonicalJson, isObject } from './internal/json';
+import { isObject } from './internal/json';
 import { attachRaw } from './internal/raw';
 import type { StreamEvent } from './models';
 import { parseRfc3339 } from './time';
@@ -97,7 +98,7 @@ export interface StreamTestHooks {
   onFrame?: (frame: DecodedFrame) => void;
   onPong?: () => void;
   onPingSent?: () => void;
-  onDuplicate?: (id: string) => void;
+  onDuplicate?: (eventId: string) => void;
   onReconnectScheduled?: (info: { delayMs: number; reason: ReconnectReason }) => void;
   onConnectionClosed?: (info: { code: number; connection: number }) => void;
 }
@@ -183,7 +184,8 @@ function streamError(code: string | null, message: string | null, details: unkno
       }
       const issue: FieldIssue = {
         field: typeof d.field === 'string' ? d.field : null,
-        issue: Object.values(constraints).join('; ') || null,
+        // v3 details carry the one issue text; older shapes only have constraints.
+        issue: typeof d.issue === 'string' ? d.issue : Object.values(constraints).join(', ') || null,
         constraints,
       };
       if (Array.isArray(d.allowedValues)) {
@@ -236,7 +238,8 @@ export class StreamSession implements FinlightStream {
   #pendingQuotaError: FinlightError | null = null;
   #searchFailed = 0;
   #connections = 0;
-  #dedupe = new Map<string, true>();
+  /** One cache per stream: kept across reconnects and rotation, never shared between streams. */
+  readonly #dedupe: EventIdCache;
   #lastSeenAt: string | null = null;
   #lastSeenMs = -Infinity;
   #abortListener: (() => void) | null = null;
@@ -247,6 +250,7 @@ export class StreamSession implements FinlightStream {
     this.#raw = raw;
     this.#subscribe = subscribe;
     this.#options = options;
+    this.#dedupe = new EventIdCache(deps.config.dedupeCacheSize);
   }
 
   get lastSeenAt(): string | null {
@@ -449,8 +453,9 @@ export class StreamSession implements FinlightStream {
       return;
     }
     conn.opened = true;
-    const nonce = this.hooks.nonce ? this.hooks.nonce() : `c-${randomUUID()}`;
-    // The frame is the validated, fixed-key subscribe plus the SDK's clientNonce.
+    // The frame is the validated, fixed-key subscribe; without a caller's clientNonce the SDK adds one.
+    const nonce =
+      this.#subscribe.clientNonce ?? (this.hooks.nonce ? this.hooks.nonce() : `c-${randomUUID()}`);
     conn.ws.send(JSON.stringify({ ...this.#subscribe, clientNonce: nonce }));
     this.schedulePing(conn);
     this.armWatchdog(conn);
@@ -628,17 +633,11 @@ export class StreamSession implements FinlightStream {
       );
       return;
     }
-    const key = `${frame.event}\n${article.id}\n${createHash('sha256').update(canonicalJson(frame.data)).digest('hex')}`;
-    if (this.#dedupe.has(key)) {
-      this.#dedupe.delete(key);
-      this.#dedupe.set(key, true);
-      this.#cfg.log.debug(`dropped a duplicate ${frame.event} for ${article.id}`);
-      this.hooks.onDuplicate?.(article.id);
+    // Dedupe on eventId (contract.md 3.3). A frame without one is delivered as it is.
+    if (frame.eventId !== null && !this.#dedupe.add(frame.eventId)) {
+      this.#cfg.log.debug(`dropped a duplicate ${frame.event} (${frame.eventId}) for ${article.id}`);
+      this.hooks.onDuplicate?.(frame.eventId);
       return;
-    }
-    this.#dedupe.set(key, true);
-    while (this.#dedupe.size > this.#cfg.dedupeCacheSize) {
-      this.#dedupe.delete(this.#dedupe.keys().next().value as string);
     }
     const seen = this.#raw ? article.firstSeenAt : (article.availableAt ?? article.firstSeenAt);
     if (seen !== null) {
@@ -648,10 +647,15 @@ export class StreamSession implements FinlightStream {
         this.#lastSeenAt = seen;
       }
     }
+    // Metadata keys are set only when the frame has them (absent stays absent).
     const item: StreamEvent = Object.freeze({
       kind: frame.kind,
       event: frame.event,
       data: article,
+      ...(frame.eventId !== null ? { eventId: frame.eventId } : {}),
+      ...(frame.occurredAt !== null ? { occurredAt: frame.occurredAt } : {}),
+      ...(frame.payloadVersion !== null ? { payloadVersion: frame.payloadVersion } : {}),
+      ...(frame.changedFields !== null ? { changedFields: Object.freeze(frame.changedFields) } : {}),
     });
     this.push(attachRaw(item, json));
   }

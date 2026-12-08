@@ -165,12 +165,23 @@ export type StreamEventKind = 'created' | 'updated' | 'other';
 /**
  * One item of a stream. `created`/`updated` carry the article in `data`; `other` is an event
  * this SDK version does not know yet (`data` is null). `rawJson(event)` returns the whole frame.
+ *
+ * Article items also carry the frame metadata (contract.md 3.3), each key only when the frame has
+ * it. The stream already drops a repeated `eventId`, so the same item is not delivered twice.
  */
 export interface StreamEvent {
   readonly kind: StreamEventKind;
   /** Wire event name, e.g. `article.created` (open). */
   readonly event: StreamEventName;
   readonly data: Article | null;
+  /** Idempotency key of the event, as in the webhook envelope. Opaque. */
+  readonly eventId?: string;
+  /** When the event happened: `availableAt` (raw: `firstSeenAt`) on created, the update time on updated. */
+  readonly occurredAt?: string;
+  /** Payload version of the frame (3). */
+  readonly payloadVersion?: number;
+  /** Only on `article.updated`: the changed fields this plan can see, never empty. */
+  readonly changedFields?: readonly string[];
 }
 
 /** A verified v3 webhook delivery. */

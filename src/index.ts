@@ -15,7 +15,19 @@ export type { CompaniesService, CompanyGetOptions, CacheInfo } from './companies
 export { cacheInfo } from './companies';
 export type { SourcesService } from './sources';
 
-export type { SearchParams, StreamParams, RawStreamParams, CompanySearchParams, DateInput } from './params';
+export type {
+  ArticleFilters,
+  ArticleFilterKey,
+  RawFilters,
+  RawFilterKey,
+  SearchChannel,
+  SearchParams,
+  StreamParams,
+  RawStreamParams,
+  CompanySearchParams,
+  DateInput,
+} from './params';
+export { ARTICLE_FILTER_KEYS, RAW_FILTER_KEYS } from './params';
 
 export type {
   Article,
@@ -38,6 +50,7 @@ export type {
 } from './models';
 export { contentPresent, sentimentPresent, companiesPresent, eventsPresent } from './models';
 
+export { DEDUPE_CACHE_SIZE } from './dedupe';
 export type {
   FinlightStream,
   StreamOptions,

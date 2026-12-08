@@ -1,6 +1,6 @@
 {
   "name": "finlight-client",
-  "version": "4.0.0",
+  "version": "4.1.0",
   "description": "BREAKING: 4.x speaks finlight API v3 only (REST /v3, WebSocket payloadVersion 3, v3 webhooks). Stay on 3.x for API v2. finlight.me client for REST, WebSocket and webhooks.",
   "homepage": "https://finlight.me",
   "author": "Ali Büyükkakac",

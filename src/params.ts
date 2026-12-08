@@ -18,7 +18,8 @@ import { PAYLOAD_VERSION } from './vocab';
  *   no `to = now`, no `limit`). An empty search sends exactly `{}`.
  * - Unknown keys are rejected before any network call (the server would drop them
  *   silently and still charge the call). Values of vocabularies are not checked here.
- * - `undefined` means "not set". `null` is rejected: leave the key out instead.
+ * - `undefined` means "not set". `null` is rejected: leave the key out instead. The one exception
+ *   is `include` on a raw stream, where `null` also means not set (raw takes no include at all).
  */
 
 type List<T> = readonly T[];
@@ -26,12 +27,55 @@ type List<T> = readonly T[];
 /** A timestamp: a `Date` (sent as UTC ISO 8601 with milliseconds) or a string (sent unchanged). */
 export type DateInput = Date | string;
 
-export interface SearchParams {
+/**
+ * The article filters, in kit order (contract.md 2.2). Search, stream and webhook criteria share
+ * them with the same names, types and rules. This list is the one place a filter is added.
+ */
+export const ARTICLE_FILTER_KEYS = [
+  'query',
+  'sources',
+  'optInSources',
+  'excludeSources',
+  'sourceTypes',
+  'excludeSourceTypes',
+  'languages',
+  'tickers',
+  'countries',
+  'categories',
+  'hasContent',
+  'roles',
+  'minRelevance',
+  'sectors',
+  'companyCountries',
+  'exchanges',
+  'eventTypes',
+  'eventDirections',
+  'minImportance',
+] as const;
+
+/** The filters the raw stream takes (contract.md 3.2): raw is delivered before tagging. */
+export const RAW_FILTER_KEYS = [
+  'query',
+  'sources',
+  'excludeSources',
+  'sourceTypes',
+  'excludeSourceTypes',
+  'languages',
+] as const satisfies ReadonlyArray<ArticleFilterKey>;
+
+export type ArticleFilterKey = (typeof ARTICLE_FILTER_KEYS)[number];
+export type RawFilterKey = (typeof RAW_FILTER_KEYS)[number];
+
+/** The article filters of every channel: `articles.search`, `stream` and (as a subset) `rawStream`. */
+export interface ArticleFilters {
   /** Query language, e.g. `ticker:AAPL AND eventType:earnings`. */
   query?: string;
-  /** Restrict to these source domains. */
+  /** Restrict to these source domains. Cannot be combined with `optInSources`. */
   sources?: List<string>;
-  /** Add non-default sources to the default pool. */
+  /**
+   * Add non-default sources to the default pool. On a stream it shapes the initial push only;
+   * live delivery does not honor it yet.
+   */
   optInSources?: List<string>;
   excludeSources?: List<string>;
   /**
@@ -41,29 +85,36 @@ export interface SearchParams {
   sourceTypes?: List<SourceType>;
   /** Drop articles whose source has one of these types. Unclassified sources are kept. */
   excludeSourceTypes?: List<SourceType>;
-  /** Lower bound on the `orderBy` timestamp. */
-  from?: DateInput;
-  /** Upper bound on the `orderBy` timestamp. */
-  to?: DateInput;
   /** ISO 639-1 codes. The server default is `['en']`. Must not be empty. */
   languages?: List<string>;
   tickers?: List<string>;
   /** The story's geographic focus (ISO alpha-2). */
   countries?: List<string>;
   categories?: List<string>;
-  /** `true` keeps only articles with scraped content. */
+  /** `true` keeps only articles with scraped content. `false` is sent as set. */
   hasContent?: boolean;
   roles?: List<CompanyRole>;
   /** 0 to 1. */
   minRelevance?: number;
-  eventTypes?: List<EventType>;
-  eventDirections?: List<EventDirection>;
-  minImportance?: Importance;
   sectors?: List<string>;
   /** Where the company is domiciled (ISO alpha-2). */
   companyCountries?: List<string>;
   /** Primary-listing MICs. */
   exchanges?: List<string>;
+  eventTypes?: List<EventType>;
+  eventDirections?: List<EventDirection>;
+  minImportance?: Importance;
+}
+
+/** The raw subset of the filters (`client.rawStream`). */
+export type RawFilters = Pick<ArticleFilters, RawFilterKey>;
+
+/** Keys of `articles.search` on top of the filters. */
+export interface SearchChannel {
+  /** Lower bound on the `orderBy` timestamp. */
+  from?: DateInput;
+  /** Upper bound on the `orderBy` timestamp. */
+  to?: DateInput;
   orderBy?: OrderBy;
   order?: SortOrder;
   /** Page size, 1 to 100. The server default is 20. */
@@ -74,38 +125,25 @@ export interface SearchParams {
   include?: List<IncludeBlock>;
 }
 
-/** Subscribe parameters of the enriched stream (`client.stream`). */
-export interface StreamParams {
-  query?: string;
-  sources?: List<string>;
-  excludeSources?: List<string>;
-  optInSources?: List<string>;
-  /** One language, ISO 639-1. The server default is `en`. */
-  language?: string;
-  tickers?: List<string>;
-  countries?: List<string>;
-  categories?: List<string>;
-  /** Keep only articles whose source has one of these types. Same meaning as in search. */
-  sourceTypes?: List<SourceType>;
-  /** Drop articles whose source has one of these types. Unclassified sources are kept. */
-  excludeSourceTypes?: List<SourceType>;
-  excludeEmptyContent?: boolean;
+/** Parameters of `articles.search`: the filters plus the search keys. */
+export interface SearchParams extends ArticleFilters, SearchChannel {}
+
+/** Subscribe parameters of the enriched stream (`client.stream`): the filters plus the stream keys. */
+export interface StreamParams extends ArticleFilters {
+  /** Extra blocks: `content`, `companies`, `events` (at most 3). */
+  include?: List<IncludeBlock>;
   /** Without it the server never sends `article.updated`. */
   includeUpdates?: boolean;
-  include?: List<IncludeBlock>;
+  /** Echoed in `connection.admitted`. By default the SDK sets a new one per connection. */
+  clientNonce?: string;
 }
 
-/** Subscribe parameters of the raw stream (`client.rawStream`). Raw knows no `include`. */
-export interface RawStreamParams {
-  query?: string;
-  sources?: List<string>;
-  excludeSources?: List<string>;
-  /** Keep only articles whose source has one of these types. Same meaning as in search. */
-  sourceTypes?: List<SourceType>;
-  /** Drop articles whose source has one of these types. Unclassified sources are kept. */
-  excludeSourceTypes?: List<SourceType>;
-  language?: string;
+/** Subscribe parameters of the raw stream (`client.rawStream`): the raw filters, no `include`. */
+export interface RawStreamParams extends RawFilters {
+  /** Without it the server never sends `article.updated`. */
   includeUpdates?: boolean;
+  /** Echoed in `connection.admitted`. By default the SDK sets a new one per connection. */
+  clientNonce?: string;
 }
 
 export interface CompanySearchParams {
@@ -117,15 +155,19 @@ export interface CompanySearchParams {
 
 type Kind = 'string' | 'strings' | 'boolean' | 'number' | 'integer' | 'date' | 'include';
 
-const SEARCH_KEYS: Record<keyof SearchParams, Kind> = {
+// Compile-time check: the list and the interface name exactly the same filters.
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+const FILTERS_MATCH: Same<ArticleFilterKey, keyof ArticleFilters> = true;
+void FILTERS_MATCH;
+
+/** How each filter is checked and converted. */
+const FILTER_KINDS: Record<ArticleFilterKey, Kind> = {
   query: 'string',
   sources: 'strings',
   optInSources: 'strings',
   excludeSources: 'strings',
   sourceTypes: 'strings',
   excludeSourceTypes: 'strings',
-  from: 'date',
-  to: 'date',
   languages: 'strings',
   tickers: 'strings',
   countries: 'strings',
@@ -133,12 +175,23 @@ const SEARCH_KEYS: Record<keyof SearchParams, Kind> = {
   hasContent: 'boolean',
   roles: 'strings',
   minRelevance: 'number',
-  eventTypes: 'strings',
-  eventDirections: 'strings',
-  minImportance: 'string',
   sectors: 'strings',
   companyCountries: 'strings',
   exchanges: 'strings',
+  eventTypes: 'strings',
+  eventDirections: 'strings',
+  minImportance: 'string',
+};
+
+function filterTable<K extends ArticleFilterKey>(keys: readonly K[]): Record<K, Kind> {
+  return Object.fromEntries(keys.map((k) => [k, FILTER_KINDS[k]])) as Record<K, Kind>;
+}
+
+// The key tables: one filter list plus the channel keys. Every other key is rejected locally.
+const SEARCH_KEYS: Record<keyof SearchParams, Kind> = {
+  ...filterTable(ARTICLE_FILTER_KEYS),
+  from: 'date',
+  to: 'date',
   orderBy: 'string',
   order: 'string',
   limit: 'integer',
@@ -147,30 +200,45 @@ const SEARCH_KEYS: Record<keyof SearchParams, Kind> = {
 };
 
 const STREAM_KEYS: Record<keyof StreamParams, Kind> = {
-  query: 'string',
-  sources: 'strings',
-  excludeSources: 'strings',
-  optInSources: 'strings',
-  language: 'string',
-  tickers: 'strings',
-  countries: 'strings',
-  categories: 'strings',
-  sourceTypes: 'strings',
-  excludeSourceTypes: 'strings',
-  excludeEmptyContent: 'boolean',
-  includeUpdates: 'boolean',
+  ...filterTable(ARTICLE_FILTER_KEYS),
   include: 'include',
+  includeUpdates: 'boolean',
+  clientNonce: 'string',
 };
 
 const RAW_STREAM_KEYS: Record<keyof RawStreamParams, Kind> = {
-  query: 'string',
-  sources: 'strings',
-  excludeSources: 'strings',
-  sourceTypes: 'strings',
-  excludeSourceTypes: 'strings',
-  language: 'string',
+  ...filterTable(RAW_FILTER_KEYS),
   includeUpdates: 'boolean',
+  clientNonce: 'string',
 };
+
+/*
+ * Local key errors use the issue texts of contract.md 3.2 (streams) and 2.1 (search) word for word.
+ * The error message is `<method> parameter "<key>": <issue>`.
+ */
+
+/** v2 names the server rejects (no aliases). */
+const RENAMED: Record<string, string> = {
+  language: 'renamed to languages',
+  excludeEmptyContent: 'renamed to hasContent',
+  source: 'renamed to sources',
+};
+
+/** v2 switches: on search and the enriched stream they point to `include`; on raw they are unknown. */
+const V2_SWITCHES: ReadonlySet<string> = new Set([
+  'includeContent',
+  'includeEntities',
+  'includeEvents',
+  'extended',
+]);
+
+/** Search keys that do not exist on a stream. */
+const SEARCH_ONLY: ReadonlySet<string> = new Set(['from', 'to', 'orderBy', 'order', 'limit', 'cursor']);
+
+const ISSUE_USE_INCLUDE = 'use include with payloadVersion 3';
+const ISSUE_NOT_ON_STREAM = 'not available on a stream';
+const ISSUE_NOT_ON_RAW = 'not available on raw: raw is delivered before tagging';
+const ISSUE_UNKNOWN = 'unknown field';
 
 function fail(message: string, param: string | null = null): never {
   throw new FinlightValidationError(message, param);
@@ -182,15 +250,28 @@ export function assertParamsObject(params: unknown, what: string): Record<string
   return params as Record<string, unknown>;
 }
 
-function checkKeys(params: Record<string, unknown>, allowed: Record<string, Kind>, what: string): void {
+type Channel = 'search' | 'stream' | 'rawStream';
+
+function keyIssue(key: string, what: Channel): string {
+  if (Object.prototype.hasOwnProperty.call(RENAMED, key)) return RENAMED[key];
+  if (what === 'search') return V2_SWITCHES.has(key) ? ISSUE_USE_INCLUDE : ISSUE_UNKNOWN;
+  if (SEARCH_ONLY.has(key)) return ISSUE_NOT_ON_STREAM;
+  // Not a server issue: payloadVersion is a valid subscribe key, but the SDK sets it.
+  if (key === 'payloadVersion') return 'set by the SDK; leave it out';
+  if (what === 'stream') return V2_SWITCHES.has(key) ? ISSUE_USE_INCLUDE : ISSUE_UNKNOWN;
+  return (ARTICLE_FILTER_KEYS as readonly string[]).includes(key) ? ISSUE_NOT_ON_RAW : ISSUE_UNKNOWN;
+}
+
+function checkKeys(
+  params: Record<string, unknown>,
+  allowed: Record<string, Kind>,
+  what: Channel | 'companies.search',
+): void {
   for (const key of Object.keys(params)) {
-    if (!Object.prototype.hasOwnProperty.call(allowed, key)) {
-      fail(
-        `unknown ${what} parameter "${key}"; the server would ignore it silently. ` +
-          'See https://docs.finlight.me for the v3 parameters.',
-        key,
-      );
-    }
+    if (Object.prototype.hasOwnProperty.call(allowed, key)) continue;
+    // Lookups know no channel issues: a foreign key is an unknown field, as on REST (contract.md 2.1).
+    const issue = what === 'companies.search' ? ISSUE_UNKNOWN : keyIssue(key, what);
+    fail(`${what} parameter "${key}": ${issue}`, key);
   }
 }
 
@@ -233,7 +314,7 @@ function convert(key: string, kind: Kind, value: unknown): unknown {
 function build(
   params: Record<string, unknown>,
   allowed: Record<string, Kind>,
-  what: string,
+  what: Channel,
 ): Record<string, unknown> {
   checkKeys(params, allowed, what);
   const out: Record<string, unknown> = {};
@@ -252,6 +333,19 @@ function build(
   return out;
 }
 
+function checkLanguages(body: Record<string, unknown>): void {
+  if (body.languages !== undefined && (body.languages as string[]).length === 0) {
+    fail('languages must not be empty; leave it out for the server default', 'languages');
+  }
+}
+
+function checkMinRelevance(body: Record<string, unknown>): void {
+  if (body.minRelevance !== undefined) {
+    const v = body.minRelevance as number;
+    if (v < 0 || v > 1) fail('minRelevance must be between 0 and 1', 'minRelevance');
+  }
+}
+
 /** Validates search params and returns the JSON body. */
 export function buildSearchBody(input: unknown): Record<string, unknown> {
   const params = assertParamsObject(input, 'search');
@@ -260,26 +354,37 @@ export function buildSearchBody(input: unknown): Record<string, unknown> {
     const limit = body.limit as number;
     if (limit < 1 || limit > 100) fail('limit must be between 1 and 100', 'limit');
   }
-  if (body.languages !== undefined && (body.languages as string[]).length === 0) {
-    fail('languages must not be empty; leave it out for the server default', 'languages');
-  }
-  if (body.minRelevance !== undefined) {
-    const v = body.minRelevance as number;
-    if (v < 0 || v > 1) fail('minRelevance must be between 0 and 1', 'minRelevance');
-  }
+  checkLanguages(body);
+  checkMinRelevance(body);
   if (body.cursor !== undefined && (body.cursor as string).length === 0) {
     fail('cursor must not be empty', 'cursor');
   }
   return body;
 }
 
-/** Validates stream params and returns the subscribe frame without `clientNonce`. */
+/**
+ * Validates stream params and returns the subscribe frame. `clientNonce` is in it only when the
+ * caller set one; otherwise the stream adds its own per connection.
+ */
 export function buildSubscribe(input: unknown, raw: boolean): Record<string, unknown> {
-  const params = assertParamsObject(input, raw ? 'rawStream' : 'stream');
+  let params = assertParamsObject(input, raw ? 'rawStream' : 'stream');
   if (raw && Object.prototype.hasOwnProperty.call(params, 'include')) {
-    fail('rawStream has no include: raw delivers the article skeleton only', 'include');
+    if (params.include !== undefined && params.include !== null) {
+      // contract.md 3.2: "raw delivers the skeleton only: <values>". Locally `[]` fails too: send no include.
+      const values = Array.isArray(params.include) ? params.include.filter((v) => typeof v === 'string') : [];
+      const suffix = values.length > 0 ? `: ${values.join(', ')}` : '';
+      fail(`rawStream parameter "include": raw delivers the skeleton only${suffix}`, 'include');
+    }
+    // undefined or null: not set.
+    const { include: _notSet, ...rest } = params;
+    params = rest;
   }
   const fields = build(params, raw ? RAW_STREAM_KEYS : STREAM_KEYS, raw ? 'rawStream' : 'stream');
+  checkLanguages(fields);
+  checkMinRelevance(fields);
+  if (fields.clientNonce !== undefined && (fields.clientNonce as string).length === 0) {
+    fail('clientNonce must not be empty', 'clientNonce');
+  }
   return { payloadVersion: PAYLOAD_VERSION, ...fields };
 }
 

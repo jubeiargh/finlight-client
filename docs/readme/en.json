@@ -15,7 +15,7 @@
   "req_ts": "only if you use TypeScript",
   "req_ws": "installed with the SDK",
   "h_quickstart": "Quick start",
-  "quickstartNote": "The SDK sends only the parameters you set. It adds no defaults: the server decides `limit` (20), `languages` (`['en']`) and the time range. A parameter name the SDK does not know throws `FinlightValidationError` before any request, because the server would ignore it silently and still count the call.",
+  "quickstartNote": "The SDK sends only the parameters you set. It adds no defaults: the server decides `limit` (20), `languages` (`['en']`) and the time range. A parameter name the SDK does not know throws `FinlightValidationError` before any request, because the server would reject it with a 400 that still counts as a call.",
   "h_search": "Search articles",
   "searchIntro": "`articles.search` returns one page. `articles.searchAll` walks the cursor for you.",
   "searchNotes": [
@@ -59,7 +59,9 @@
     "- Leaving the loop, `stream.close()` or the abort signal closes the socket and stops all timers.",
     "- A stream ends with an error for a refused key, a plan without WebSockets, an invalid subscribe and a `connection_limit` preemption (`PreemptedError`). Other problems go to `onError` and the stream keeps running.",
     "- **Used-up WebSocket quota.** When the quota of the period is used up (refused dial or `quota_exceeded` preemption), the stream does not end: it tries again every hour until the quota allows it. Each attempt is logged as a warning and reported to `onQuotaWait`. Set `quotaReconnect: false` to end the stream with the error instead; `quotaReconnectIntervalMs` changes the interval. REST calls never wait: a monthly 429 fails at once.",
-    "- `rawStream` has no `include` and no enrichment filters. `sourceTypes` and `excludeSourceTypes` work on it."
+    "- `rawStream` takes the raw filters only: `query`, `sources`, `excludeSources`, `sourceTypes`, `excludeSourceTypes`, `languages`, plus `includeUpdates` and `clientNonce`. An enrichment filter or `include` throws `FinlightValidationError` before the dial.",
+    "- **Filters.** `stream` takes every filter of `articles.search` (the shared type `ArticleFilters`) plus `include`, `includeUpdates` and `clientNonce`. Since 4.1 the stream filters are `languages` (a list) and `hasContent`; the old names `language` and `excludeEmptyContent` throw `FinlightValidationError`, and the server rejects them too.",
+    "- **Duplicates.** Article items carry `eventId`, `occurredAt`, `payloadVersion` and, on updates, `changedFields`. The stream drops a repeated `eventId` itself, also across reconnects and renewals. It remembers up to 10,000 ids per stream (`DEDUPE_CACHE_SIZE`), oldest first out. Two streams never share this memory, so the same event can arrive on both."
   ],
   "h_webhooks": "Webhooks",
   "webhooksIntro": "`Webhooks.constructEvent(rawBody, headers, secret)` checks the signature and the timestamp (300 s tolerance by default), then reads the body. It returns a `WebhookEvent`, or a `WrongPayloadVersion` result for a correctly signed body in the old format.",
@@ -138,7 +140,7 @@
   "cfg_reconnect": "Stream reconnect backoff: first and largest wait.",
   "cfg_longBackoff": "Wait after \"too many connections\" and 429 dial refusals.",
   "cfg_searchFailedThreshold": "After this many `SEARCH_FAILED` in a row an error goes to `onError`.",
-  "cfg_dedupe": "Entries of the duplicate filter per stream.",
+  "cfg_dedupe": "Event ids the duplicate filter remembers per stream. Also the maximum (`DEDUPE_CACHE_SIZE`); a larger value is capped.",
   "cfg_maxMessageBytes": "Largest incoming stream message.",
   "cfg_connectTimeout": "WebSocket handshake timeout.",
   "developmentNotes": "The contract kit lives in `conformance/` (`CONTRACT_VERSION`, sha256 `MANIFEST`) and is not published. Every kit case runs as its own jest test; `test/conformance/CASES.md` maps cases to tests. Live tests run only against dev and need all three variables; production hosts are refused."

@@ -1,5 +1,14 @@
 import { isObject } from './internal/json';
 
+/** Frame metadata of an article frame (contract.md 3.3); `null` when the frame lacks the key. */
+export interface ArticleFrameMeta {
+  eventId: string | null;
+  occurredAt: string | null;
+  payloadVersion: number | null;
+  /** Only on `article.updated`; a list of strings, else `null`. */
+  changedFields: string[] | null;
+}
+
 /**
  * WebSocket frame decoder (R-WS-1).
  *
@@ -9,7 +18,7 @@ import { isObject } from './internal/json';
  * article frame (`action: "sendArticle"`) is never delivered as an article.
  */
 export type DecodedFrame =
-  | { type: 'article'; event: string; kind: 'created' | 'updated'; data: unknown }
+  | ({ type: 'article'; event: string; kind: 'created' | 'updated'; data: unknown } & ArticleFrameMeta)
   | {
       type: 'admitted';
       leaseId: string | null;
@@ -62,6 +71,20 @@ function control(name: string, data: Record<string, unknown>, legacy: boolean): 
   }
 }
 
+function strings(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  return value.filter((v): v is string => typeof v === 'string');
+}
+
+function articleMeta(frame: Record<string, unknown>): ArticleFrameMeta {
+  return {
+    eventId: str(frame.eventId),
+    occurredAt: str(frame.occurredAt),
+    payloadVersion: num(frame.payloadVersion),
+    changedFields: strings(frame.changedFields),
+  };
+}
+
 export function decodeFrame(frame: unknown): DecodedFrame {
   if (!isObject(frame)) return { type: 'ignored', reason: 'frame is not a JSON object' };
 
@@ -70,9 +93,9 @@ export function decodeFrame(frame: unknown): DecodedFrame {
     const data = isObject(frame.data) ? frame.data : {};
     switch (event) {
       case 'article.created':
-        return { type: 'article', event, kind: 'created', data: frame.data };
+        return { type: 'article', event, kind: 'created', data: frame.data, ...articleMeta(frame) };
       case 'article.updated':
-        return { type: 'article', event, kind: 'updated', data: frame.data };
+        return { type: 'article', event, kind: 'updated', data: frame.data, ...articleMeta(frame) };
       case 'connection.admitted':
         return control('admitted', data, false) as DecodedFrame;
       case 'connection.pong':
